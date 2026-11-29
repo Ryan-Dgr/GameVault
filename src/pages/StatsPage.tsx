@@ -50,7 +50,7 @@ export function StatsPage({ report, error, loading, refresh }: ReturnType<typeof
               <span>{point.period}</span>
             </li>)}
           </ul></div>
-          <p className="small">Sessions are grouped by their start date in UTC.</p>
+          <p className="small">Sessions are grouped by their local start date.</p>
         </section>
         <section className="settings-section">
           <h2>Most played</h2>

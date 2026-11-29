@@ -137,6 +137,17 @@ pub fn finish(
     Ok(())
 }
 
+fn periods(
+    connection: &Connection,
+    format: &str,
+    modifier: &str,
+    limit: u32,
+) -> Result<Vec<PeriodStats>, String> {
+    connection.prepare("SELECT strftime(?1,started_at,'unixepoch',?2),SUM(duration) FROM sessions WHERE started_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT ?3")
+        .and_then(|mut query| query.query_map(params![format, modifier, limit], |row| Ok(PeriodStats { period: row.get(0)?, seconds: row.get(1)? }))?.collect())
+        .map_err(|error| error.to_string())
+}
+
 pub fn report(connection: &Connection) -> Result<StatsReport, String> {
     recover(connection)?;
     let (seconds, count): (f64, u32) = connection
@@ -150,10 +161,6 @@ pub fn report(connection: &Connection) -> Result<StatsReport, String> {
         .and_then(|mut q| q.query_map([], |r| Ok(GameStats{game_id:r.get(0)?,name:r.get(1)?,seconds:r.get(2)?,sessions:r.get(3)?,last_played:r.get(4)?}))?.collect()).map_err(|e| e.to_string())?;
     let recent = connection.prepare("SELECT id,game_id,game_name,platform,status,started_at,ended_at,duration,method,limitations,ended_normally,avg_cpu,peak_ram,avg_gpu FROM sessions ORDER BY COALESCE(started_at,last_seen,0) DESC,rowid DESC LIMIT 50")
         .and_then(|mut q| q.query_map([], |r| Ok(SessionRecord{id:r.get(0)?,game_id:r.get(1)?,game_name:r.get(2)?,platform:r.get(3)?,status:r.get(4)?,started_at:r.get(5)?,ended_at:r.get(6)?,duration_seconds:r.get(7)?,tracking_method:r.get(8)?,limitations:r.get(9)?,ended_normally:r.get(10)?,avg_cpu_percent:r.get(11)?,peak_ram_bytes:r.get(12)?,avg_gpu_percent:r.get(13)?,avg_fps:None,low_fps:None}))?.collect()).map_err(|e| e.to_string())?;
-    let periods = |format: &str, limit: u32| -> Result<Vec<PeriodStats>, String> {
-        connection.prepare("SELECT strftime(?1,started_at,'unixepoch'),SUM(duration) FROM sessions WHERE started_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT ?2")
-            .and_then(|mut q| q.query_map(params![format,limit], |r| Ok(PeriodStats{period:r.get(0)?,seconds:r.get(1)?}))?.collect()).map_err(|e| e.to_string())
-    };
     Ok(StatsReport {
         total_seconds: seconds,
         total_sessions: count,
@@ -163,9 +170,9 @@ pub fn report(connection: &Connection) -> Result<StatsReport, String> {
             0.0
         },
         games,
-        daily: periods("%Y-%m-%d", 30)?,
-        weekly: periods("%Y-W%W", 12)?,
-        monthly: periods("%Y-%m", 12)?,
+        daily: periods(connection, "%Y-%m-%d", "localtime", 30)?,
+        weekly: periods(connection, "%G-W%V", "localtime", 12)?,
+        monthly: periods(connection, "%Y-%m", "localtime", 12)?,
         recent,
     })
 }
@@ -184,6 +191,39 @@ pub fn active_for(connection: &Connection, game: &str) -> Result<Option<String>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn period_buckets_follow_local_midnight_and_iso_week_years() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = open(&directory.path().join("stats.db")).unwrap();
+        // 2024-12-29 23:30 UTC is Monday in UTC+01, and 2024-12-31 23:30 is January there.
+        db.execute_batch("INSERT INTO sessions(id,game_id,game_name,platform,status,helper_pid,helper_started,method,limitations,started_at,duration)
+            VALUES ('a','g','Game','manual','completed',0,0,'exact','',unixepoch('2024-12-29 23:30:00'),20),
+                   ('b','g','Game','manual','completed',0,0,'exact','',unixepoch('2024-12-31 23:30:00'),40);").unwrap();
+        let days = periods(&db, "%Y-%m-%d", "+01:00", 30).unwrap();
+        assert_eq!(
+            days.iter()
+                .map(|row| row.period.as_str())
+                .collect::<Vec<_>>(),
+            ["2025-01-01", "2024-12-30"]
+        );
+        let weeks = periods(&db, "%G-W%V", "+01:00", 12).unwrap();
+        assert_eq!(weeks.len(), 1);
+        assert_eq!(weeks[0].period, "2025-W01");
+        assert_eq!(weeks[0].seconds, 60.0);
+        assert_eq!(
+            periods(&db, "%Y-%m", "+01:00", 12).unwrap()[0].period,
+            "2025-01"
+        );
+        let expected: String = db
+            .query_row(
+                "SELECT date('2024-12-31 23:30:00','localtime')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(report(&db).unwrap().daily[0].period, expected);
+    }
     #[test]
     fn migrations_checkpoints_and_duplicate_protection() {
         let dir = tempfile::tempdir().unwrap();

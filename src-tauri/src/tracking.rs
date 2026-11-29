@@ -13,12 +13,13 @@ use std::{
 };
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-const DETECTION_SECONDS: u64 = 120;
+const DETECTION_WINDOW: Duration = Duration::from_secs(120);
+const LAUNCHER_DETECTION_CAP: Duration = Duration::from_secs(600);
 const END_GRACE_SECONDS: u64 = 12;
 const MAX_SESSION_SECONDS: u64 = 24 * 60 * 60;
 type ProcessKey = (u32, u64);
 
-pub fn ignored_executable(path: &Path) -> bool {
+fn ignored_executable(path: &Path) -> bool {
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -53,18 +54,31 @@ fn normalized(path: &Path) -> String {
         .to_lowercase()
 }
 pub fn matches(matcher: &ProcessMatch, path: &Path) -> bool {
-    if ignored_executable(path) {
-        return false;
-    }
     match matcher {
         ProcessMatch::Exact(expected) => normalized(path) == normalized(Path::new(expected)),
-        ProcessMatch::Directory(root) => normalized(path).starts_with(
-            &(normalized(Path::new(root))
-                .trim_end_matches('\\')
-                .to_owned()
-                + "\\"),
-        ),
+        ProcessMatch::Directory(root) => {
+            !ignored_executable(path)
+                && normalized(path).starts_with(
+                    &(normalized(Path::new(root))
+                        .trim_end_matches('\\')
+                        .to_owned()
+                        + "\\"),
+                )
+        }
     }
+}
+
+fn launcher_name(platform: &str) -> Option<&'static str> {
+    match platform {
+        "steam" => Some("steam.exe"),
+        "epic" => Some("EpicGamesLauncher.exe"),
+        _ => None,
+    }
+}
+
+// Takes an elapsed monotonic duration so tests can advance the clock without sleeping.
+fn detection_expired(elapsed: Duration, launcher_running: bool) -> bool {
+    elapsed >= LAUNCHER_DETECTION_CAP || (elapsed >= DETECTION_WINDOW && !launcher_running)
 }
 fn refresh(system: &mut System) {
     let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
@@ -155,6 +169,25 @@ pub fn run(job_path: &Path) -> Result<(), String> {
         return Err("Could not identify tracker start time".into());
     }
     database::reserve(&db, &job, helper_pid, helper_started)?;
+    let result = track_reserved(job_path, &job, &mut db, &mut system);
+    if let Err(error) = result {
+        return match database::finish(&db, &job.id, "interrupted", None, None, None) {
+            Ok(()) => Err(error),
+            Err(finish_error) => Err(format!(
+                "{error}; could not close interrupted session: {finish_error}"
+            )),
+        };
+    }
+    cleanup(job_path);
+    Ok(())
+}
+
+fn track_reserved(
+    job_path: &Path,
+    job: &SessionJob,
+    db: &mut rusqlite::Connection,
+    system: &mut System,
+) -> Result<(), String> {
     let excluded: HashSet<_> = system
         .processes()
         .iter()
@@ -166,13 +199,13 @@ pub fn run(job_path: &Path) -> Result<(), String> {
         if job_path.with_extension("abort").exists()
             || handshake.elapsed() > Duration::from_secs(15)
         {
-            database::finish(&db, &job.id, "handoffFailed", None, None, None)?;
-            cleanup(job_path);
+            database::finish(db, &job.id, "handoffFailed", None, None, None)?;
             return Ok(());
         }
         thread::sleep(Duration::from_millis(100));
     }
     let detection = Instant::now();
+    let launcher = launcher_name(&job.platform);
     let interval = Duration::from_secs(u64::from(job.interval_secs.clamp(1, 10)));
     let mut previous = HashMap::new();
     let mut started = None;
@@ -191,18 +224,26 @@ pub fn run(job_path: &Path) -> Result<(), String> {
         if job_path.with_extension("abort").exists() {
             break;
         }
-        refresh(&mut system);
-        let candidates = candidate_keys(&system, &job.matcher, &excluded);
+        refresh(system);
         let timestamp = now();
         let tick = Instant::now();
         let elapsed = tick.duration_since(last_tick).as_secs_f64();
         last_tick = tick;
         let was_waiting = started.is_none();
-        if was_waiting && detection.elapsed() >= Duration::from_secs(DETECTION_SECONDS) {
-            database::finish(&db, &job.id, "notDetected", None, None, None)?;
-            cleanup(job_path);
-            return Ok(());
+        if was_waiting {
+            let waiting = tick.duration_since(detection);
+            let launcher_running = waiting >= DETECTION_WINDOW
+                && launcher.is_some_and(|name| {
+                    system
+                        .processes()
+                        .values()
+                        .any(|process| process.name().eq_ignore_ascii_case(name))
+                });
+            if detection_expired(waiting, launcher_running) {
+                return database::finish(db, &job.id, "notDetected", None, None, None);
+            }
         }
+        let candidates = candidate_keys(system, &job.matcher, &excluded);
 
         // End grace allows a new match, but never bridges an unobserved interval.
         if absent_since.is_some_and(|absent: Instant| {
@@ -225,7 +266,7 @@ pub fn run(job_path: &Path) -> Result<(), String> {
                     .iter()
                     .map(|(pid, _)| Pid::from_u32(*pid))
                     .collect();
-                let mut sample = telemetry::sample(&mut system, &pids, warmed);
+                let mut sample = telemetry::sample(system, &pids, warmed);
                 if !gpu_attempted {
                     gpu = crate::gpu::GpuCounters::new();
                     gpu_attempted = true;
@@ -239,7 +280,7 @@ pub fn run(job_path: &Path) -> Result<(), String> {
                 batch.push(sample);
             }
             if was_waiting || last_flush.elapsed() > Duration::from_secs(15) {
-                database::checkpoint(&mut db, &job.id, start, last_seen, observed_seconds, &batch)?;
+                database::checkpoint(db, &job.id, start, last_seen, observed_seconds, &batch)?;
                 batch.clear();
                 last_flush = Instant::now();
             }
@@ -252,7 +293,7 @@ pub fn run(job_path: &Path) -> Result<(), String> {
         thread::sleep(interval);
     }
     if let Some(start) = started {
-        database::checkpoint(&mut db, &job.id, start, last_seen, observed_seconds, &batch)?;
+        database::checkpoint(db, &job.id, start, last_seen, observed_seconds, &batch)?;
     }
     let status = if completed {
         "completed"
@@ -260,15 +301,13 @@ pub fn run(job_path: &Path) -> Result<(), String> {
         "interrupted"
     };
     database::finish(
-        &db,
+        db,
         &job.id,
         status,
         (summary.cpu_count > 0).then(|| summary.cpu / summary.cpu_count as f64),
         summary.ram,
         (summary.gpu_count > 0).then(|| summary.gpu / summary.gpu_count as f64),
-    )?;
-    cleanup(job_path);
-    Ok(())
+    )
 }
 fn cleanup(path: &Path) {
     for extension in ["json", "ready", "armed", "abort"] {
@@ -332,8 +371,34 @@ mod tests {
         assert!(!matches(&matcher, Path::new(r"C:\Games\OneMore\Game.exe")));
         assert!(!matches(&matcher, Path::new(r"C:\Games\One\Launcher.exe")));
         assert!(matches(
+            &ProcessMatch::Exact(r"C:\Games\One\SomethingLauncher.exe".into()),
+            Path::new(r"c:\games\one\somethinglauncher.exe")
+        ));
+        assert!(matches(
             &ProcessMatch::Exact(r"C:\Games\One\Game.exe".into()),
             Path::new(r"c:\games\one\game.EXE")
         ));
+    }
+
+    #[test]
+    fn slow_platform_starts_require_two_observations_and_respect_the_cap() {
+        let elapsed = Duration::from_secs;
+        assert_eq!(launcher_name("steam"), Some("steam.exe"));
+        assert_eq!(launcher_name("epic"), Some("EpicGamesLauncher.exe"));
+        assert_eq!(launcher_name("manual"), None);
+        assert!(!detection_expired(elapsed(119), false));
+        assert!(detection_expired(elapsed(120), false));
+        let mut previous = HashMap::new();
+        let game = HashSet::from([(40, 200)]);
+        for (seconds, expected) in [(240, None), (242, Some(240.0))] {
+            assert!(!detection_expired(elapsed(seconds), true));
+            assert_eq!(
+                observe_continuity(&mut previous, &game, f64::from(seconds as u32)),
+                expected
+            );
+        }
+        assert!(detection_expired(elapsed(242), false));
+        assert!(!detection_expired(elapsed(599), true));
+        assert!(detection_expired(elapsed(600), true));
     }
 }

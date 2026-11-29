@@ -23,9 +23,6 @@ pub struct LaunchOutcome {
 pub fn matcher(game: &Game, preferences: &Preferences) -> Result<ProcessMatch, String> {
     if let Some(path) = preferences.process_matches.get(game.id()) {
         let path = persistence::validate_executable(path)?;
-        if tracking::ignored_executable(&path) {
-            return Err("Choose the actual game executable rather than a launcher/bootstrapper for tracking".into());
-        }
         return Ok(ProcessMatch::Exact(path.to_string_lossy().into_owned()));
     }
     match game {
@@ -33,9 +30,6 @@ pub fn matcher(game: &Game, preferences: &Preferences) -> Result<ProcessMatch, S
             executable_path, ..
         } => {
             let path = persistence::validate_executable(executable_path)?;
-            if tracking::ignored_executable(&path) {
-                return Err("This executable is a launcher/bootstrapper. Configure the actual game executable in its details, or choose Strict Low RAM.".into());
-            }
             Ok(ProcessMatch::Exact(path.to_string_lossy().into_owned()))
         }
         Game::Steam { install_path, .. } | Game::Epic { install_path, .. } => {
@@ -126,5 +120,11 @@ pub fn launch(
         return Err(error);
     }
     std::fs::write(path.with_extension("armed"),b"armed").map_err(|e|format!("Game launch was handed off, but tracking could not be armed; GameVault remains open: {e}"))?;
-    Ok(LaunchOutcome{will_close:true,tracking:true,message:"Launch request accepted. Closing the UI; the session-only tracker will wait up to two minutes for a new matching process.".into()})
+    Ok(LaunchOutcome {
+        will_close: true,
+        tracking: true,
+        message:
+            "Launch request accepted. The session tracker will wait for a matching game process."
+                .into(),
+    })
 }
