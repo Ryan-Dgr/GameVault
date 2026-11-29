@@ -1,9 +1,10 @@
 [package]
 name = "gamevault"
-version = "0.4.0"
+version = "0.4.1"
 default-run = "gamevault"
 description = "A local Windows game library and launcher"
-authors = ["you"]
+authors = ["Ryan-Dgr"]
+license = "MIT"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

@@ -25,4 +25,6 @@ dist-ssr
 
 .checkpoints/
 benchmarks/*.json
+/*.exe
+/src-tauri/binaries/*.exe
 
