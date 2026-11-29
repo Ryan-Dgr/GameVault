@@ -206,6 +206,8 @@ td small { display: block; }
 .setting-field { display: grid; gap: .32rem; font-size: .9rem; }
 input:is([type=checkbox], [type=radio]) { accent-color: var(--accent); }
 .updater { display: grid; gap: .6rem; }
+.update-banner { margin-bottom: 1rem; }
+.update-banner progress, .updater progress { max-width: 100%; accent-color: var(--accent); }
 .updater button { justify-self: start; }
 .status-label { color: var(--muted); }
 .status-label.available { color: var(--success); }

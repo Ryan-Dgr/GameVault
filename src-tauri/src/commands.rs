@@ -4,15 +4,37 @@ use crate::{
     models::{Game, Library, Preferences},
     persistence, steam,
 };
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tauri::State;
 
 #[derive(Default)]
-pub struct LibraryLock(
-    Mutex<()>,
-    Mutex<HashMap<String, Game>>,
-    std::sync::atomic::AtomicBool,
-);
+pub struct LibraryLock(Mutex<()>, Mutex<HashMap<String, Game>>, AtomicBool);
+
+pub(crate) struct OperationGuard<'a>(Option<&'a AtomicBool>);
+
+impl LibraryLock {
+    pub(crate) fn claim_operation(&self) -> Result<OperationGuard<'_>, String> {
+        self.2
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "A game launch or GameVault update is already in progress.")?;
+        Ok(OperationGuard(Some(&self.2)))
+    }
+}
+
+impl Drop for OperationGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(flag) = self.0 {
+            flag.store(false, Ordering::Release);
+        }
+    }
+}
 
 #[tauri::command(async)]
 pub fn get_library(
@@ -162,29 +184,14 @@ pub async fn launch_game(
     let preferences = persistence::load_preferences(&app_file(&app, "preferences.json")?)?;
     let data = app_file(&app, "")?;
     let handle = app.clone();
-    if state
-        .2
-        .compare_exchange(
-            false,
-            true,
-            std::sync::atomic::Ordering::AcqRel,
-            std::sync::atomic::Ordering::Acquire,
-        )
-        .is_err()
-    {
-        return Err("A launch is already in progress".into());
-    }
-    let pending = tauri::async_runtime::spawn_blocking(move || {
+    let mut operation = state.claim_operation()?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
         low_ram::launch(&handle, &data, &game, &preferences)
     })
     .await
-    .map_err(|e| e.to_string())
-    .and_then(|v| v);
-    if !pending.as_ref().is_ok_and(|result| result.will_close) {
-        state.2.store(false, std::sync::atomic::Ordering::Release);
-    }
-    let result = pending?;
+    .map_err(|e| e.to_string())??;
     if result.will_close {
+        operation.0 = None;
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(350));
             app.exit(0);
@@ -373,7 +380,6 @@ pub async fn measure_storage(
     storage: State<'_, crate::storage::StorageState>,
     id: String,
 ) -> Result<crate::storage::StorageMeasurement, String> {
-    use std::sync::atomic::Ordering;
     let game = known_game(&state, &id)?;
     let root = crate::storage::root(&game)?;
     let revision = revisions(&state)?.remove(&id).unwrap_or_default();

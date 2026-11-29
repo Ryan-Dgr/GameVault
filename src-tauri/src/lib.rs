@@ -37,7 +37,11 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_updater::Builder::new()
+                .pubkey(self_update::PUBLIC_KEY.trim())
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             commands::get_library,
             commands::pick_executable,
@@ -56,7 +60,6 @@ pub fn run() {
             commands::measure_storage,
             commands::cancel_storage,
             commands::open_platform_updates,
-            self_update::get_app_update_status,
             self_update::check_app_update,
             self_update::install_app_update
         ])

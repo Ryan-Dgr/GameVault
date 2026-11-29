@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
-import { appVersion, desktopService, date, type UpdaterStatus } from "../services/desktop";
+import { UpdateOffer, type AppUpdater } from "../components/UpdateOffer";
+import { appVersion, desktopService, date } from "../services/desktop";
 import { errorMessage, platformName, type Library } from "../services/library";
 
-export function UpdatesPage({ library, refresh }: { library: Library | null; refresh: () => Promise<void> }) {
+export function UpdatesPage({ library, refresh, updater }: { library: Library | null; refresh: () => Promise<void>; updater: AppUpdater }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [launcherError, setLauncherError] = useState("");
@@ -38,41 +39,13 @@ export function UpdatesPage({ library, refresh }: { library: Library | null; ref
         })}</tbody>
       </table></div> : <p className="small">{library ? "No installed games found." : "Installed builds are unavailable until the library loads."}</p>}
     </section>
-    <AppUpdater />
-  </section>;
-}
-
-function AppUpdater() {
-  const [updater, setUpdater] = useState<UpdaterStatus | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState<"checking" | "installing">();
-  useEffect(() => {
-    let active = true;
-    desktopService.updateStatus().then(status => { if (active) setUpdater(status); })
-      .catch(error => { if (active) setError(errorMessage(error)); });
-    return () => { active = false; };
-  }, []);
-  return <section className="settings-section updater">
-    <h2 className="action-row"><ShieldCheck size={19} /> GameVault updates</h2>
-    <p>Installed version {updater?.currentVersion ?? appVersion}</p>
-    <p className={`status-label ${updater?.configured ? "available" : ""}`} role="status">{updater?.message ?? (error ? "Updater status unavailable." : "Loading updater status…")}</p>
-    <button className="secondary-button" disabled={!updater?.configured || !!busy} onClick={async () => {
-      setBusy("checking");
-      setError("");
-      try { setUpdater(await desktopService.checkUpdate()); }
-      catch (error) { setError(errorMessage(error)); }
-      finally { setBusy(undefined); }
-    }}>{busy === "checking" ? "Checking…" : "Check for updates"}</button>
-    {updater?.availableVersion && <>
-      <p>Available version {updater.availableVersion}</p>
-      {updater.notes && <pre className="release-notes">{updater.notes}</pre>}
-      <button className="primary-button" disabled={!!busy} onClick={async () => {
-        setBusy("installing");
-        setError("");
-        try { await desktopService.installUpdate(); }
-        catch (error) { setError(errorMessage(error)); setBusy(undefined); }
-      }}>{busy === "installing" ? "Downloading and verifying…" : "Install signed update"}</button>
-    </>}
-    {error && <p className="error-text" role="alert">{error}</p>}
+    <section className="settings-section updater">
+      <h2 className="action-row"><ShieldCheck size={19} /> GameVault updates</h2>
+      <p>Installed version {appVersion}</p>
+      <p className="status-label" role="status">{updater.status?.message ?? "Check GitHub Releases for a signed update."}</p>
+      <button className="secondary-button" disabled={!!updater.busy} onClick={() => void updater.check()}>{updater.busy === "checking" ? "Checking…" : "Check now"}</button>
+      {updater.checkError && <p className="error-text" role="alert">{updater.checkError}</p>}
+      <UpdateOffer updater={updater} />
+    </section>
   </section>;
 }

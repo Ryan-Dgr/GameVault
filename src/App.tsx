@@ -5,6 +5,8 @@ import { AlertCircle, ChartColumn, Download, Gamepad2, LayoutGrid, Minimize, Set
 import { AddGameDialog } from "./components/AddGameDialog";
 import { GameDetail } from "./components/GameDetail";
 import { GameOptions } from "./components/GameOptions";
+import { UpdateOffer } from "./components/UpdateOffer";
+import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useLibrary } from "./hooks/useLibrary";
 import { usePreferences } from "./hooks/usePreferences";
 import { useStatistics } from "./hooks/useStatistics";
@@ -35,6 +37,7 @@ export default function App() {
   const { preferences, ready, error: preferenceError, update, flush } = usePreferences();
   const statistics = useStatistics();
   const storage = useStorage(library);
+  const appUpdater = useAppUpdater(!!library && isTauri(), flush);
   const [page, setPage] = useState<Page>("library");
   const [fullscreen, setFullscreen] = useState(false);
   const [query, setQuery] = useState("");
@@ -213,6 +216,10 @@ export default function App() {
         {error && <button className="text-button" onClick={() => void refresh()}>Retry scan</button>}
       </div>}
       {!!library?.warnings.length && <details className="warnings"><summary>{library.warnings.length} library {library.warnings.length === 1 ? "notice" : "notices"}</summary><ul>{library.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
+      {page !== "updates" && appUpdater.showBanner && <section className="settings-section update-banner" aria-label="GameVault update">
+        <div className="dialog-heading"><h2>GameVault update</h2><button className="text-button" disabled={appUpdater.busy === "installing"} onClick={appUpdater.dismiss}>Dismiss</button></div>
+        <UpdateOffer updater={appUpdater} />
+      </section>}
       {libraryPage && selected ? <GameDetail key={selected.id} game={selected}
         busy={removing || !!launching || !ready} launching={launching === selected.id}
         favorite={preferences.favorites.includes(selected.id)} preferencesReady={ready}
@@ -230,7 +237,7 @@ export default function App() {
         onPlay={game => void launch(game)} launching={launching} notice={launchNotice} />
       : page === "settings" ? <SettingsPage library={library} loading={loading} onRefresh={() => void refresh()} preferences={preferences} ready={ready} update={update} controllerStatus={controllerStatus} fullscreen={fullscreen} onControllerView={() => void toggleFullscreen()} />
       : page === "stats" ? <StatsPage {...statistics} />
-      : <UpdatesPage library={library} refresh={refresh} />}
+      : <UpdatesPage library={library} refresh={refresh} updater={appUpdater} />}
     </main>
     {adding && <AddGameDialog onClose={closeAdd} onAdded={refresh} />}
   </div>;
