@@ -11,6 +11,41 @@ permissions:
   contents: read
 
 jobs:
+  cloud-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Build and boot the Cloud stack on Linux
+        run: |
+          node --input-type=module > "$RUNNER_TEMP/cloud.json" <<'NODE'
+          import { randomBytes } from 'node:crypto';
+          import { networkInterfaces } from 'node:os';
+          const { address, netmask } = Object.values(networkInterfaces()).flat()
+            .find(({ family, internal }) => family === 'IPv4' && !internal);
+          const mask = netmask.split('.').map(Number);
+          const broadcast = address.split('.').map((octet, i) => Number(octet) | (255 ^ mask[i])).join('.');
+          console.log(JSON.stringify({
+            operatorToken: randomBytes(32).toString('hex'),
+            agentToken: randomBytes(32).toString('hex'),
+            deviceName: 'Disposable CI PC', sunshineHost: '100.64.0.12',
+            wake: { source: address, broadcast, mac: '02:00:00:00:00:01' }
+          }));
+          NODE
+          sudo install -d -o root -g 10001 -m 0750 /etc/gamevault
+          sudo install -o root -g 10001 -m 0440 "$RUNNER_TEMP/cloud.json" /etc/gamevault/cloud.json
+          docker build -t gamevault-cloud:phase1 ./cloud
+          docker compose -f cloud/compose.yaml up -d
+          http_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --max-time 2 --retry 8 --retry-connrefused http://127.0.0.1:8787/v1/status)
+          test "$http_status" = 401
+          test "$(ss -H -ltn 'sport = :8787' | awk '{ print $4 }')" = 127.0.0.1:8787
+      - name: Stop the disposable stack
+        if: always()
+        run: |
+          docker compose -f cloud/compose.yaml logs
+          docker compose -f cloud/compose.yaml down
   windows:
     runs-on: windows-latest
     steps:
@@ -25,6 +60,14 @@ jobs:
       - run: rustup component add rustfmt clippy
       - run: npm ci
       - run: npm test
+      - run: node --test cloud/server.test.mjs
+      - name: Parse the Windows Cloud agent
+        shell: powershell
+        run: |
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'cloud/windows/agent.ps1').Path, [ref]$null, [ref]$parseErrors)
+          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
       - run: npx tsc --noEmit
       - run: npm run build
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check

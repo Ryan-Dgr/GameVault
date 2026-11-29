@@ -12,3 +12,7 @@ export type GameStats = { gameId: string, name: string, seconds: number, session
 export type PeriodStats = { period: string, seconds: number, };
 export type StatsReport = { totalSeconds: number, totalSessions: number, averageSeconds: number, games: Array<GameStats>, daily: Array<PeriodStats>, weekly: Array<PeriodStats>, monthly: Array<PeriodStats>, recent: Array<SessionRecord>, };
 export type TelemetrySample = { timestamp: number, gameCpuPercent: number | null, gameRamBytes: number | null, systemCpuPercent: number | null, systemRamBytes: number | null, gpuPercent: number | null, gpuMemoryBytes: number | null, };
+export type Reachability = "reachable" | "unreachable";
+export type CloudStatus = { apiVersion: number, deviceName: string, pc: Reachability, agentOnline: boolean, sunshine: Reachability, moonlightHost: string, };
+export type CloudPowerAction = "wake" | "shutdown";
+export type CloudPowerResult = "wakeSent" | "shutdownQueued";

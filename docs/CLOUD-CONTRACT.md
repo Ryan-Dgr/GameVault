@@ -1,4 +1,29 @@
-# Future session ingestion contract
+# GameVault Cloud contract
+
+## Phase 1 API
+
+Requests go to the Tailscale Serve HTTPS origin. Send `Authorization: Bearer <token>`. Phase 1 serves one operator-configured Windows PC, and each token authorizes only the routes for its role. All requests use empty bodies.
+
+| Route | Credential | Response |
+| --- | --- | --- |
+| `GET /v1/status` | Operator | 200 with `apiVersion: 1`, `deviceName`, `pc`, `agentOnline`, `sunshine` and `moonlightHost`. |
+| `POST /v1/power/wake` | Operator | 202 with `{"result":"wakeSent"}` after UDP dispatch. |
+| `POST /v1/power/shutdown` | Operator | 202 with `{"result":"shutdownQueued"}` after queuing a shutdown for the current worker. |
+| `POST /v1/agent/heartbeat` | Agent | 200 with `{"command":null}` or `{"command":"shutdown"}`. Include `GameVault-Agent-Run` with a UUID v4 created at worker startup. |
+
+`pc` and `sunshine` use `reachable` or `unreachable`. The PC is reachable when the Windows worker checked in during the preceding 30 seconds or the Sunshine TCP probe succeeds. `agentOnline` reports just the check-in evidence. The probe is demand-driven and shared for two seconds. A failed probe can reflect service, routing, firewall or power state. `moonlightHost` is the configured Windows Tailscale IPv4 address for manual Moonlight pairing.
+
+Power requests require a UUID v4 `Idempotency-Key`. Accepted or attempted dispatches with the same key and action return the same receipt for two minutes within the running server. Reusing an active key for a different action returns 409. Power dispatches have a 30-second cooldown. Shutdown requires a fresh worker check-in and expires after 20 seconds. A heartbeat from the current worker consumes it once, and a new worker cancels it. Server restarts clear receipts, cooldown and pending shutdown. A lost response can leave the result unknown. Refresh status before submitting a new action. Power receipts express dispatch or queuing, and stream and shutdown outcomes must be observed independently.
+
+Errors use `{"error":"<code>"}` and an HTTP status. Common statuses are 400 for invalid requests, 401 for invalid credentials, 403 for credential role mismatch, 409 for action conflicts or incompatible PC state, 429 for cooldown and 503 for UDP dispatch failure.
+
+## Library synchronization foundation
+
+The future library contract is a versioned, one-way catalog from the gaming PC. Its source is the existing GameVault `Game` model. Each entry contains only `gameId`, `name` and `platform`. The snapshot envelope carries `schemaVersion`, `deviceId` and a per-device monotonic `revision`. Use the existing persisted device UUID and exact stored game IDs. Scope all entries to the publishing device, especially manual games. Device IDs identify installations. A future authenticated publisher must be explicitly enrolled for its device.
+
+Treat a snapshot as a complete replacement of that device's remote catalog, leaving the desktop library, preferences and session history in place. Repeating the same revision and content is idempotent. Conflicting content for the same revision and older revisions receive 409. Within a compatible version, receivers ignore unknown optional fields. A future launch action should accept a published device and game ID, then resolve and validate the current saved game through the Windows launch path. Executable paths, commands, artwork files and session records are outside the catalog. Phase 1 defines the catalog contract. The versioned status API supplies the Moonlight host address for pairing and stream selection in Moonlight.
+
+## Future session ingestion
 
 This document defines a proposed `POST /v1/sessions` payload. The desktop app stores these fields locally. Authentication, upload, sync scheduling and server implementation are outside v0.4.1.
 

@@ -151,6 +151,10 @@ mod bindings_tests {
             crate::session::PeriodStats::decl(),
             crate::session::StatsReport::decl(),
             crate::session::TelemetrySample::decl(),
+            crate::cloud::Reachability::decl(),
+            crate::cloud::CloudStatus::decl(),
+            crate::cloud::CloudPowerAction::decl(),
+            crate::cloud::CloudPowerResult::decl(),
         ];
         format!(
             "// Generated from Rust models.rs. Run cargo test export_frontend_types -- --ignored.\n{}\n",

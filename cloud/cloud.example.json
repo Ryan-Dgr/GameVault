@@ -1,0 +1,12 @@
+{
+  "operatorToken": "replace with a unique 64-character lowercase hex token",
+  "agentToken": "replace with a different 64-character lowercase hex token",
+  "deviceName": "Gaming PC",
+  "sunshineHost": "100.64.0.12",
+  "sunshinePort": 47989,
+  "wake": {
+    "source": "192.168.1.10",
+    "broadcast": "192.168.1.255",
+    "mac": "02:00:00:00:00:01"
+  }
+}

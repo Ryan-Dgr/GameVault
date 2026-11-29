@@ -12,6 +12,7 @@ import { usePreferences } from "./hooks/usePreferences";
 import { useStatistics } from "./hooks/useStatistics";
 import { useStorage } from "./hooks/useStorage";
 import { useController } from "./hooks/useController";
+import { useCloud } from "./hooks/useCloud";
 import { navigate } from "./services/controller";
 import { LibraryPage } from "./pages/LibraryPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -40,6 +41,7 @@ export default function App() {
   const storage = useStorage(library);
   const appUpdater = useAppUpdater(!!library && isTauri(), flush);
   const [page, setPage] = useState<Page>("library");
+  const cloud = useCloud(page === "settings");
   const [fullscreen, setFullscreen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
@@ -253,7 +255,7 @@ export default function App() {
           preferencesReady={ready} updatePreferences={update} favoritesOnly={page === "favorites"}
           onSelect={openDetail} onAdd={openAdd} onFavorite={favorite} sizes={storage.sizes} onRefresh={() => { void refresh(); void statistics.refresh(); }}
           onPlay={game => void launch(game)} launching={launching} notice={launchNotice} />
-        : page === "settings" ? <SettingsPage library={library} loading={loading} onRefresh={() => void refresh()} preferences={preferences} ready={ready} update={update} controllerStatus={controllerStatus} fullscreen={fullscreen} onControllerView={() => void toggleFullscreen()} />
+        : page === "settings" ? <SettingsPage library={library} loading={loading} onRefresh={() => void refresh()} preferences={preferences} ready={ready} update={update} controllerStatus={controllerStatus} fullscreen={fullscreen} onControllerView={() => void toggleFullscreen()} cloud={cloud} />
         : page === "stats" ? <StatsPage {...statistics} />
         : <UpdatesPage library={library} refresh={refresh} updater={appUpdater} />}
       </main>

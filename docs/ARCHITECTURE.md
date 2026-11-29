@@ -23,6 +23,12 @@ The helper shares plain session/database modules, starts no UI runtime and never
 
 The frontend has no general filesystem, shell or opener permission. The executable picker is a Windows dialog exposed through a narrow IPC command. Saving a selected path still goes through the existing executable validation. Images use scoped local asset access and CSP remains enabled. Controller support uses the browser Gamepad API with keyboard and mouse fallback.
 
+## GameVault Cloud
+
+Cloud settings call `src-tauri/src/cloud.rs` through fixed Tauri commands. The Rust client sends authenticated requests to the configured Tailscale Serve origin. The desktop saves that origin separately from local preferences. It fetches Cloud status on connect or refresh and keeps the operator token in memory for the current app session.
+
+`cloud/server.mjs` owns the versioned HTTP API and transient power state. `cloud/config.mjs` validates the single configured host and network destinations. `cloud/network.mjs` sends a UDP magic packet from Ubuntu's physical LAN interface and probes the Windows Sunshine port over Tailscale. The backend has no database. The Windows startup task in `cloud/windows/agent.ps1` connects outbound with its own credential. It can receive one fixed shutdown action bound to the current worker instance. Sunshine and Moonlight handle streaming directly. See the [installation guide](CLOUD-INSTALL.md) and [Cloud contract](CLOUD-CONTRACT.md).
+
 ## Five Rust concepts compared with TypeScript
 
 1. **Enums carrying data:** `Game::Steam`, `Epic`, `Manual` resemble a TypeScript discriminated union. Rust's exhaustive `match` requires every variant. Serde preserves that tagged representation across IPC. `ProcessMatch` explicitly separates exact-file and directory matching.
