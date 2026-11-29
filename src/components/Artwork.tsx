@@ -13,7 +13,7 @@ export function Artwork({ game, large = false }: { game: Game; large?: boolean }
   useEffect(() => {
     if (large || !element) return;
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
+      setVisible(entries.some(entry => entry.isIntersecting));
     }, { rootMargin: "160px" });
     observer.observe(element); return () => observer.disconnect();
   }, [element, large]);
@@ -26,9 +26,12 @@ export function Artwork({ game, large = false }: { game: Game; large?: boolean }
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [game.id, large, revision, visible]);
-  const url = image?.id === game.id ? image.url : null;
-  return <div ref={setElement} className={`artwork ${large ? "artwork-large" : ""}`}>
-    {url ? <img src={url} alt={`${game.name} artwork`} decoding="async" onError={() => setImage({ id: game.id, url: null })} /> : <><Gamepad2 size={32} strokeWidth={1} aria-hidden="true" /><span>{game.name}</span></>}
-    {loading && visible && <LoaderCircle size={14} className="artwork-loading animate-spin" aria-label="Loading artwork" />}
+  const url = visible && image?.id === game.id ? image.url : null;
+  return <div ref={setElement} className={`artwork ${large ? "artwork-large" : ""}`} aria-hidden="true">
+    {url ? <img src={url} alt="" decoding="async" onLoad={event => {
+      const img = event.currentTarget;
+      img.classList.toggle("portrait-artwork", large && img.naturalWidth < img.naturalHeight);
+    }} onError={() => setImage({ id: game.id, url: null })} /> : <Gamepad2 size={38} strokeWidth={1.2} />}
+    {loading && visible && <LoaderCircle size={14} className="artwork-loading animate-spin" />}
   </div>;
 }

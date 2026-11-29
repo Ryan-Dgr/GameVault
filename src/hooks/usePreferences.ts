@@ -7,6 +7,7 @@ export function usePreferences() {
   const [error, setError] = useState<string | null>(null);
   const current = useRef(defaultPreferences);
   const queue = useRef(Promise.resolve());
+  const lastSaveError=useRef<string|null>(null);
   useEffect(() => {
     let active = true;
     libraryService.preferences().then(value => {
@@ -20,7 +21,8 @@ export function usePreferences() {
     current.current = next; setPreferences(next);
     // Serialize full snapshots so fast clicks cannot overwrite a newer preference.
     queue.current = queue.current.then(() => libraryService.savePreferences(next))
-      .then(() => setError(null)).catch(e => setError(`Preferences were not saved: ${errorMessage(e)}`));
+      .then(() => {lastSaveError.current=null;setError(null);}).catch(e => {lastSaveError.current=errorMessage(e);setError(`Preferences were not saved: ${lastSaveError.current}`);});
   }, [ready]);
-  return { preferences, ready, error, update };
+  const flush=useCallback(async()=>{await queue.current;if(lastSaveError.current)throw new Error(lastSaveError.current);},[]);
+  return { preferences, ready, error, update, flush };
 }

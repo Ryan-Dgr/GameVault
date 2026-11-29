@@ -1,0 +1,34 @@
+# Architecture and Rust learning notes
+
+## Rust modules (`src-tauri/src`)
+
+| Files | Responsibility |
+| --- | --- |
+| `steam.rs`, `epic.rs` | Read-only platform discovery and validated manifests; VDF parser for Steam |
+| `models.rs`, `commands.rs` | Game/preferences DTOs, typed IPC, work scheduling and duplicate launch guard |
+| `launching.rs`, `low_ram.rs` | Supported launches, helper-ready handshake, UI exit after accepted handoff |
+| `persistence.rs` | Original JSON, validation, backups and atomic writes |
+| `session.rs`, `database.rs` | Shared types, SQLite migrations, checkpoints, retention, summaries |
+| `tracking.rs`, `bin/tracker.rs` | Standalone bounded process observation; no Tauri runtime or WebView |
+| `telemetry.rs`, `gpu.rs` | Optional sysinfo CPU/RAM; Windows PDH GPU counters |
+| `storage.rs` | Cancellable directory measurement and SQLite cache, skips reparse points |
+| `updates.rs`, `self_update.rs` | Local game metadata/original launcher actions; separate signed app updater |
+| `artwork.rs` | Bounded image validation, Steam CDN, local Epic identity matching and cache |
+
+The helper shares plain session/database modules, starts no UI runtime and never launches shell/game commands. Only the UI backend can launch validated saved targets. Synchronous work uses `spawn_blocking` rather than blocking Tauri's async executor.
+
+## React organization
+
+`src/pages`: Library, Stats, Updates, Settings; Favorites reuses Library. `src/components`: game/detail/options, artwork and dialogs. `src/hooks`: library/preferences/storage and controller lifecycle. `src/services`: typed IPC, artwork request concurrency, collection filtering and controller input. `models.ts` is generated from Rust; a normal test checks drift, an explicitly ignored test regenerates it.
+
+The frontend has no general filesystem, shell or opener permission. The executable picker is a Windows dialog exposed through a narrow IPC command. Saving a selected path still goes through the existing executable validation. Images use scoped local asset access and CSP remains enabled. Controller support uses the browser Gamepad API with keyboard and mouse fallback.
+
+## Five Rust concepts compared with TypeScript
+
+1. **Enums carrying data:** `Game::Steam`, `Epic`, `Manual` resemble a TypeScript discriminated union. Rust's exhaustive `match` requires every variant. Serde preserves that tagged representation across IPC. `ProcessMatch` explicitly separates exact-file and directory matching.
+2. **Ownership/borrowing:** `&Path` borrows a path without copying/owning it. A connection owns its database handle; `&mut Connection` grants exclusive mutable access for transactions. TypeScript uses garbage-collected references without compile-time exclusive-access checks.
+3. **`Option` / `Result`:** unsupported GPU/FPS is `Option<f64>` serialized as null, not zero. Fallible functions return `Result<T, String>`; `?` propagates failure. Compare nullable TS types and rejected Promises, but Rust places success/error handling directly in the signature.
+4. **`Arc`, locks and atomics:** `Arc<AtomicBool>` shares a cancellation flag between UI and storage worker. Mutexes protect shared cache/update state; a launch atomic prevents concurrent handoffs. Rust threads actually run concurrently, unlike ordinary JavaScript event-loop callbacks, so synchronization matters. Locks are not held across awaited network requests.
+5. **RAII / `Drop`:** PDH query handles close automatically in `Drop`, including early-error returns. SQLite statements/transactions also have scoped cleanup. Compare `try/finally` or explicit resource management in TypeScript. A checkpoint transaction commits session and samples together; unfinished writes roll back.
+
+Think of `spawn_blocking` as handing synchronous work to a Node worker rather than blocking NestJS's request event loop.

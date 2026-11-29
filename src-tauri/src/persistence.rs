@@ -7,6 +7,13 @@ use std::{
 use tauri::Manager;
 
 pub fn data_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(directory) = std::env::var_os("GAMEVAULT_DATA_DIR") {
+        let directory = PathBuf::from(directory);
+        if !directory.is_absolute() {
+            return Err("GAMEVAULT_DATA_DIR must be absolute".into());
+        }
+        return Ok(directory.join("manual-games.json"));
+    }
     app.path()
         .app_data_dir()
         .map(|p| p.join("manual-games.json"))
@@ -96,6 +103,16 @@ mod tests {
         assert!(validate_executable("game.exe").is_err());
     }
     #[test]
+    fn v02_preferences_keep_favorites_and_get_safe_new_defaults() {
+        let old = br#"{"favorites":["steam:400"],"platform":"epic","sort":"platform"}"#;
+        let preferences: crate::models::Preferences = serde_json::from_slice(old).unwrap();
+        assert_eq!(preferences.favorites, vec!["steam:400"]);
+        assert_eq!(preferences.launch_mode, crate::models::LaunchMode::KeepOpen);
+        assert_eq!(preferences.sample_interval_secs, 2);
+        assert!(!preferences.telemetry_enabled);
+        assert!(!preferences.controller_enabled);
+    }
+    #[test]
     fn original_manual_json_and_preferences_remain_independent() {
         let directory = tempfile::tempdir().unwrap();
         let manual = directory.path().join("manual-games.json");
@@ -107,6 +124,7 @@ mod tests {
             favorites: vec!["manual:existing".into()],
             platform: crate::models::PlatformFilter::Epic,
             sort: crate::models::SortOrder::Platform,
+            ..Default::default()
         };
         atomic_write(&preferences, &serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!(

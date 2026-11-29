@@ -83,7 +83,25 @@ impl ArtworkService {
         }
         let path = cache_path(directory, game.id(), kind.key());
         if valid_cached(&path) {
-            return Ok(ArtworkResult::file(&path, "steam"));
+            return Ok(ArtworkResult::file(
+                &path,
+                if matches!(game, Game::Steam { .. }) {
+                    "steam"
+                } else {
+                    "local"
+                },
+            ));
+        }
+        if let Some(local) = local_epic_artwork(game)
+            && let Ok(file) = fs::File::open(local)
+        {
+            let mut bytes = Vec::new();
+            if file.take(MAX_BYTES + 1).read_to_end(&mut bytes).is_ok()
+                && let Ok(image) = normalize_image_inner(&bytes, kind, true)
+            {
+                atomic_write(&path, &image)?;
+                return Ok(ArtworkResult::file(&path, "local"));
+            }
         }
         let Game::Steam { app_id, .. } = game else {
             return Ok(ArtworkResult::missing(
@@ -178,7 +196,7 @@ fn valid_cached(path: &Path) -> bool {
             Some(bytes)
         })
         .filter(|bytes| bytes.len() as u64 <= MAX_BYTES)
-        .is_some_and(|bytes| normalize_image(&bytes, ArtworkKind::Hero).is_ok())
+        .is_some_and(|bytes| decode_image(&bytes, false).is_ok())
 }
 fn cover_fallback(directory: &Path, game: &Game, kind: ArtworkKind) -> Option<ArtworkResult> {
     let path = cache_path(directory, game.id(), "cover");
@@ -247,27 +265,17 @@ fn download(client: &Client, url: &Url) -> Result<Vec<u8>, FetchError> {
     Ok(bytes)
 }
 fn normalize_image(bytes: &[u8], kind: ArtworkKind) -> Result<Vec<u8>, FetchError> {
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(FetchError::Unavailable);
-    }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| FetchError::Unavailable)?;
-    if !matches!(
-        reader.format(),
-        Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)
-    ) {
-        return Err(FetchError::Unavailable);
-    }
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(96 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode().map_err(|_| FetchError::Unavailable)?;
+    normalize_image_inner(bytes, kind, false)
+}
+fn normalize_image_inner(
+    bytes: &[u8],
+    kind: ArtworkKind,
+    local_bmp: bool,
+) -> Result<Vec<u8>, FetchError> {
+    let image = decode_image(bytes, local_bmp)?;
     let image = match kind {
-        ArtworkKind::Cover => image.thumbnail(1200, 1800),
-        ArtworkKind::Hero => image.thumbnail(2560, 1440),
+        ArtworkKind::Cover => image.thumbnail(600, 900),
+        ArtworkKind::Hero => image.thumbnail(1600, 900),
     }
     .to_rgb8();
     let mut output = Vec::new();
@@ -275,6 +283,50 @@ fn normalize_image(bytes: &[u8], kind: ArtworkKind) -> Result<Vec<u8>, FetchErro
         .encode_image(&image)
         .map_err(|_| FetchError::Unavailable)?;
     Ok(output)
+}
+fn decode_image(bytes: &[u8], local_bmp: bool) -> Result<image::DynamicImage, FetchError> {
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(FetchError::Unavailable);
+    }
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| FetchError::Unavailable)?;
+    if !(local_bmp && reader.format() == Some(ImageFormat::Bmp))
+        && !matches!(
+            reader.format(),
+            Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)
+        )
+    {
+        return Err(FetchError::Unavailable);
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map_err(|_| FetchError::Unavailable)
+}
+fn local_epic_artwork(game: &Game) -> Option<PathBuf> {
+    // Use an identity-specific, actually installed game asset; never scan browser/auth caches
+    // or guess a cover from a display title. No engine-default splash is used.
+    let Game::Epic {
+        app_name,
+        catalog_namespace,
+        install_path,
+        ..
+    } = game
+    else {
+        return None;
+    };
+    if app_name != "Fortnite" || catalog_namespace.as_deref() != Some("fn") {
+        return None;
+    }
+    let root = Path::new(install_path).canonicalize().ok()?;
+    let asset = root
+        .join("FortniteGame/Content/Splash/Splash.bmp")
+        .canonicalize()
+        .ok()?;
+    (asset.starts_with(&root) && asset.is_file()).then_some(asset)
 }
 
 #[cfg(test)]
@@ -294,6 +346,47 @@ mod tests {
             app_id: 400,
             install_path: "C:/Steam/Portal".into(),
         }
+    }
+    #[test]
+    fn epic_local_art_requires_catalog_identity_and_reuses_offline_cache() {
+        let install = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let asset = install
+            .path()
+            .join("FortniteGame/Content/Splash/Splash.bmp");
+        fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        image::DynamicImage::new_rgb8(20, 30).save(&asset).unwrap();
+        let mut game = Game::Epic {
+            id: "epic:fn:Fortnite".into(),
+            name: "Fortnite".into(),
+            app_name: "Fortnite".into(),
+            catalog_namespace: Some("wrong".into()),
+            catalog_item_id: Some("item".into()),
+            version: None,
+            install_path: install.path().to_string_lossy().into_owned(),
+        };
+        assert!(local_epic_artwork(&game).is_none());
+        if let Game::Epic {
+            catalog_namespace, ..
+        } = &mut game
+        {
+            *catalog_namespace = Some("fn".into());
+        }
+        let service = ArtworkService::default();
+        let result = service
+            .get(cache.path(), &game, ArtworkKind::Cover, false)
+            .unwrap();
+        assert_eq!(result.source, "local");
+        assert!(result.path.is_some());
+        fs::remove_file(asset).unwrap();
+        assert!(
+            service
+                .get(cache.path(), &game, ArtworkKind::Cover, false)
+                .unwrap()
+                .path
+                .is_some()
+        );
+        assert!(service.client.lock().unwrap().is_none());
     }
     #[test]
     fn rejects_unsafe_images_and_limits_size() {

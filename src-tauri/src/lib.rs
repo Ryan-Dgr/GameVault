@@ -1,19 +1,45 @@
 mod artwork;
 mod commands;
+pub mod database;
 mod epic;
+pub mod gpu;
 mod launching;
+mod low_ram;
 mod models;
 mod persistence;
+mod self_update;
+pub mod session;
 mod steam;
+mod storage;
+pub mod telemetry;
+pub mod tracking;
+mod updates;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(commands::LibraryLock::default())
         .manage(artwork::ArtworkService::default())
+        .manage(storage::StorageState::default())
+        .manage(self_update::UpdaterState::default())
+        .setup(|app| {
+            use tauri::Manager;
+            if let Some(directory) = std::env::var_os("GAMEVAULT_DATA_DIR") {
+                let directory = std::path::PathBuf::from(directory);
+                if !directory.is_absolute() {
+                    return Err("GAMEVAULT_DATA_DIR must be absolute".into());
+                }
+                std::fs::create_dir_all(directory.join("artwork"))?;
+                app.asset_protocol_scope()
+                    .allow_directory(directory.join("artwork"), false)?;
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::get_library,
+            commands::pick_executable,
             commands::add_manual_game,
             commands::remove_manual_game,
             commands::launch_game,
@@ -21,7 +47,16 @@ pub fn run() {
             commands::save_preferences,
             commands::get_artwork,
             commands::set_custom_artwork,
-            commands::reset_custom_artwork
+            commands::reset_custom_artwork,
+            commands::get_statistics,
+            commands::get_session_samples,
+            commands::get_storage,
+            commands::measure_storage,
+            commands::cancel_storage,
+            commands::open_platform_updates,
+            self_update::get_app_update_status,
+            self_update::check_app_update,
+            self_update::install_app_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

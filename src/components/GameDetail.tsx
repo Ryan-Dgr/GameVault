@@ -1,20 +1,84 @@
-import { useState } from "react";
-import { Play, LoaderCircle, X, Trash2, Star } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ArrowLeft, ChartColumn, Check, ExternalLink, Star, Trash2 } from "lucide-react";
 import { Artwork } from "./Artwork";
 import { ArtworkControls } from "./ArtworkControls";
-import { platformName, type Game } from "../services/library";
+import { LaunchFeedback, PlayButton } from "./LaunchFeedback";
+import { date, desktopService, duration } from "../services/desktop";
+import { errorMessage, platformName, type Game } from "../services/library";
+import type { GameInfo, GameStats } from "../services/models";
 
-export function GameDetail({ game, busy, favorite, preferencesReady, onFavorite, onClose, onLaunch, onRemove }: { game: Game; busy: boolean; favorite: boolean; preferencesReady: boolean; onFavorite: () => void; onClose: () => void; onLaunch: () => void; onRemove: () => void }) {
+type Props = {
+  game: Game;
+  busy: boolean;
+  launching: boolean;
+  favorite: boolean;
+  preferencesReady: boolean;
+  onFavorite: () => void;
+  onClose: () => void;
+  from: string;
+  onLaunch: () => void;
+  onRemove: () => void;
+  onStats: () => void;
+  info?: GameInfo;
+  activity?: GameStats;
+  activityState: string;
+  launcherAvailable?: boolean;
+  notice?: { text: string; error: boolean };
+  children?: ReactNode;
+};
+
+export function GameDetail({ game, busy, launching, favorite, preferencesReady, onFavorite, onClose, from, onLaunch, onRemove, onStats, info, activity, activityState, launcherAvailable, notice, children }: Props) {
   const [confirming, setConfirming] = useState(false);
-  return <aside className="detail-panel" aria-label={`Details for ${game.name}`}>
-    <div className="detail-heading"><span>{platformName[game.platform]}</span><button className="icon-button" onClick={onClose} aria-label="Close game details"><X size={18} /></button></div>
-    <div><Artwork game={game} large /><ArtworkControls key={game.id} game={game} /></div>
-    <div className="detail-body"><h2>{game.name}</h2><p className="installed"><span /> Installed</p>
-      <div className="detail-actions"><button className="primary-button play-button" onClick={onLaunch} disabled={busy}>{busy ? <LoaderCircle className="animate-spin" size={17} /> : <Play size={17} fill="currentColor" />}{busy ? "Launching…" : "Play"}</button><button className={`secondary-button ${favorite ? "is-favorite" : ""}`} disabled={!preferencesReady} onClick={onFavorite} aria-label={favorite ? "Remove favorite" : "Add favorite"} aria-pressed={favorite}><Star size={17} fill={favorite ? "currentColor" : "none"} /></button></div>
-      <dl><dt>Platform</dt><dd>{platformName[game.platform]}</dd>{game.platform === "steam" && <><dt>AppID</dt><dd>{game.app_id}</dd></>}{game.platform === "epic" && <><dt>Application</dt><dd>{game.app_name}</dd>{game.version && <><dt>Version</dt><dd>{game.version}</dd></>}</>}</dl>
-      <h3>{game.platform === "manual" ? "Executable" : "Install folder"}</h3><p className="path-value">{game.platform === "manual" ? game.executable_path : game.install_path}</p>
-      <p className="small">{game.platform === "manual" ? "Launches the executable from its installation folder." : `${platformName[game.platform]} handles authentication and updates.`}</p>
-      {game.platform === "manual" && (confirming ? <div className="remove-confirm"><p>Remove this library entry? Game files will stay in place.</p><button className="secondary-button" disabled={busy} onClick={onRemove}>Remove</button><button className="text-button" onClick={() => setConfirming(false)}>Cancel</button></div> : <button className="remove-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={14} /> Remove from library</button>)}
+  const [launcherError, setLauncherError] = useState("");
+  const [opening, setOpening] = useState(false);
+  const platform = game.platform;
+  const openLauncher = async () => {
+    if (platform === "manual") return;
+    setOpening(true);
+    setLauncherError("");
+    try { await desktopService.openUpdates(platform); }
+    catch (error) { setLauncherError(errorMessage(error)); }
+    finally { setOpening(false); }
+  };
+  return <section className="game-detail" aria-label={`Details for ${game.name}`}>
+    <button className="breadcrumb text-button" onClick={onClose}><ArrowLeft size={17} /> {from}</button>
+    <header className="hero detail-hero">
+      <Artwork game={game} large />
+      <div className="hero-content">
+        <p className="hero-caption"><Check size={16} /> {platform === "manual" ? "Local entry" : "Installed"} · {platformName[platform]}</p>
+        <h1 tabIndex={-1}>{game.name}</h1>
+        <div className="action-row">
+          <PlayButton disabled={busy} launching={launching} onClick={onLaunch} />
+          <button className="secondary-button icon-button" disabled={!preferencesReady} onClick={onFavorite} aria-label={favorite ? "Remove favorite" : "Add favorite"} aria-pressed={favorite}><Star size={17} fill={favorite ? "currentColor" : "none"} /></button>
+          {platform !== "manual" && <button className="secondary-button" disabled={opening || !launcherAvailable} title={!launcherAvailable ? "Launcher not detected" : undefined} onClick={() => void openLauncher()}><ExternalLink size={16} /> Open {platform === "steam" ? "Steam" : "Epic"}</button>}
+        </div>
+        <LaunchFeedback notice={notice} />
+        {launcherError && <LaunchFeedback notice={{ text: launcherError, error: true }} />}
+      </div>
+    </header>
+    <div className="detail-grid">
+      <section className="settings-section">
+        <h2>Game information</h2>
+        <dl className="metric-list">
+          <dt>Platform</dt><dd>{platformName[platform]}</dd>
+          <dt>{platform === "steam" ? "Installed build" : "Installed version"}</dt><dd>{info?.version || (platform === "epic" && game.version) || "Unavailable"}</dd>
+          {platform === "steam" && <><dt>AppID</dt><dd>{game.app_id}</dd></>}
+          {platform === "epic" && <><dt>Application</dt><dd>{game.app_name}</dd></>}
+        </dl>
+        <h3>{platform === "manual" ? "Executable" : "Install folder"}</h3>
+        <p className="path-value">{platform === "manual" ? game.executable_path : game.install_path}</p>
+        <ArtworkControls game={game} />
+        {children}
+        {platform === "manual" && (confirming ? <div className="remove-confirm">
+          <p>Remove this entry from the library?</p>
+          <div className="action-row"><button className="secondary-button" disabled={busy} onClick={onRemove}>Remove entry</button><button className="text-button" onClick={() => setConfirming(false)}>Cancel</button></div>
+        </div> : <button className="remove-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15} /> Remove from library</button>)}
+      </section>
+      <section className="settings-section activity-panel">
+        <h2>Activity</h2>
+        <dl className="metric-list"><dt>Last played</dt><dd>{activity ? date(activity.lastPlayed) : activityState}</dd><dt>Recorded playtime</dt><dd>{activity ? duration(activity.seconds) : "—"}</dd><dt>Recorded sessions</dt><dd>{activity?.sessions ?? "—"}</dd></dl>
+        <button className="secondary-button" onClick={onStats}><ChartColumn size={16} /> View statistics</button>
+      </section>
     </div>
-  </aside>;
+  </section>;
 }

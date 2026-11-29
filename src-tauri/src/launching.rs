@@ -9,14 +9,18 @@ pub fn launch(app: &tauri::AppHandle, game: &Game) -> Result<(), String> {
         Game::Steam { .. } => app
             .opener()
             .open_url(steam::launch_url(game)?, None::<&str>)
-            .map_err(|e| format!("Could not send launch request to Steam: {e}")),
+            .map_err(|e| {
+                format!(
+                    "Steam could not accept the launch request. Open Steam and try again. ({e})"
+                )
+            }),
         Game::Epic { .. } => {
             if !epic::launcher_installed() {
                 return Err("Epic Games Launcher is not installed. Install or repair it to launch this game.".into());
             }
             app.opener()
                 .open_url(epic::launch_url(game)?, None::<&str>)
-                .map_err(|e| format!("Could not send launch request to Epic Games Launcher: {e}"))
+                .map_err(|e| format!("Epic Games Launcher could not accept the launch request. Open Epic Games Launcher and try again. ({e})"))
         }
         Game::Manual {
             executable_path, ..

@@ -26,6 +26,13 @@ pub enum Game {
     },
 }
 impl Game {
+    pub fn platform(&self) -> &'static str {
+        match self {
+            Self::Steam { .. } => "steam",
+            Self::Epic { .. } => "epic",
+            Self::Manual { .. } => "manual",
+        }
+    }
     pub fn id(&self) -> &str {
         match self {
             Self::Steam { id, .. } | Self::Epic { id, .. } | Self::Manual { id, .. } => id,
@@ -48,6 +55,18 @@ pub struct Library {
     pub library_paths: Vec<String>,
     pub warnings: Vec<String>,
     pub data_path: String,
+    pub details: std::collections::BTreeMap<String, GameInfo>,
+    pub scan_duration_ms: f64,
+}
+#[derive(Clone, Default, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct GameInfo {
+    pub version: Option<String>,
+    pub version_source: String,
+    pub observed_at: Option<f64>,
+    pub reported_bytes: Option<f64>,
+    pub is_tool: bool,
 }
 
 #[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq)]
@@ -68,14 +87,49 @@ pub enum SortOrder {
     NameAsc,
     NameDesc,
     Platform,
+    SizeDesc,
 }
-#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+#[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum LaunchMode {
+    #[default]
+    KeepOpen,
+    Strict,
+    Tracking,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
     pub favorites: Vec<String>,
     pub platform: PlatformFilter,
     pub sort: SortOrder,
+    pub launch_mode: LaunchMode,
+    pub telemetry_enabled: bool,
+    #[serde(default = "default_interval")]
+    pub sample_interval_secs: u32,
+    pub controller_enabled: bool,
+    pub show_tools: bool,
+    pub process_matches: std::collections::BTreeMap<String, String>,
+}
+fn default_interval() -> u32 {
+    2
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            favorites: Vec::new(),
+            platform: PlatformFilter::All,
+            sort: SortOrder::NameAsc,
+            launch_mode: LaunchMode::KeepOpen,
+            telemetry_enabled: false,
+            sample_interval_secs: 2,
+            controller_enabled: false,
+            show_tools: false,
+            process_matches: Default::default(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -89,6 +143,14 @@ mod bindings_tests {
             PlatformFilter::decl(),
             SortOrder::decl(),
             Preferences::decl(),
+            LaunchMode::decl(),
+            GameInfo::decl(),
+            crate::storage::StorageMeasurement::decl(),
+            crate::session::SessionRecord::decl(),
+            crate::session::GameStats::decl(),
+            crate::session::PeriodStats::decl(),
+            crate::session::StatsReport::decl(),
+            crate::session::TelemetrySample::decl(),
         ];
         format!(
             "// Generated from Rust models.rs. Run cargo test export_frontend_types -- --ignored.\n{}\n",

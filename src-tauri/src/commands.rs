@@ -1,6 +1,6 @@
 use crate::{
     artwork::{ArtworkKind, ArtworkResult, ArtworkService},
-    epic, launching,
+    epic, low_ram,
     models::{Game, Library, Preferences},
     persistence, steam,
 };
@@ -8,13 +8,18 @@ use std::{collections::HashMap, path::PathBuf, sync::Mutex};
 use tauri::State;
 
 #[derive(Default)]
-pub struct LibraryLock(Mutex<()>, Mutex<HashMap<String, Game>>);
+pub struct LibraryLock(
+    Mutex<()>,
+    Mutex<HashMap<String, Game>>,
+    std::sync::atomic::AtomicBool,
+);
 
 #[tauri::command(async)]
 pub fn get_library(
     app: tauri::AppHandle,
     state: State<'_, LibraryLock>,
 ) -> Result<Library, String> {
+    let started = std::time::Instant::now();
     let mut library = steam::scan();
     let epic_path = epic::manifest_directory();
     let epic = epic::scan(&epic_path);
@@ -29,6 +34,8 @@ pub fn get_library(
         Err(e) => library.warnings.push(e),
     }
     library.games.sort_by_key(|g| g.name().to_lowercase());
+    library.details = crate::updates::local_info(&library.games, &epic_path);
+    library.scan_duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     library.data_path = path.to_string_lossy().into_owned();
     *state.1.lock().map_err(|_| "Library cache unavailable")? = library
         .games
@@ -36,6 +43,55 @@ pub fn get_library(
         .map(|g| (g.id().to_owned(), g.clone()))
         .collect();
     Ok(library)
+}
+
+#[tauri::command(async)]
+pub fn pick_executable(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Controls::Dialogs::{
+            CommDlgExtendedError, GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+            OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        };
+
+        let owner = window.hwnd().map_err(|error| error.to_string())?;
+        let filter: Vec<u16> = "Windows executables (*.exe)\0*.exe\0\0"
+            .encode_utf16()
+            .collect();
+        let mut path = vec![0_u16; 32768];
+        let mut dialog = OPENFILENAMEW {
+            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: owner.0,
+            lpstrFilter: filter.as_ptr(),
+            lpstrFile: path.as_mut_ptr(),
+            nMaxFile: path.len() as u32,
+            Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+            ..Default::default()
+        };
+        // The dialog only borrows these buffers for the duration of this call.
+        if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+            let error = unsafe { CommDlgExtendedError() };
+            return if error == 0 {
+                Ok(None)
+            } else {
+                Err(format!(
+                    "The Windows file picker could not open ({error:#x}). Enter the executable path manually."
+                ))
+            };
+        }
+        let end = path
+            .iter()
+            .position(|&character| character == 0)
+            .unwrap_or(path.len());
+        String::from_utf16(&path[..end])
+            .map(Some)
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Err("The executable picker requires Windows.".into())
+    }
 }
 
 #[tauri::command(async)]
@@ -82,12 +138,12 @@ pub fn remove_manual_game(
     persistence::save(&path, &games)
 }
 
-#[tauri::command(async)]
-pub fn launch_game(
+#[tauri::command]
+pub async fn launch_game(
     app: tauri::AppHandle,
     state: State<'_, LibraryLock>,
     id: String,
-) -> Result<(), String> {
+) -> Result<low_ram::LaunchOutcome, String> {
     // Resolve IDs against current backend data; never accept a launch path from React.
     let game = if id.starts_with("steam:") {
         steam::scan().games.into_iter().find(|g| g.id() == id)
@@ -103,7 +159,38 @@ pub fn launch_game(
             .find(|g| g.id() == id)
     }
     .ok_or("Game is no longer available. Refresh your library.")?;
-    launching::launch(&app, &game)
+    let preferences = persistence::load_preferences(&app_file(&app, "preferences.json")?)?;
+    let data = app_file(&app, "")?;
+    let handle = app.clone();
+    if state
+        .2
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        return Err("A launch is already in progress".into());
+    }
+    let pending = tauri::async_runtime::spawn_blocking(move || {
+        low_ram::launch(&handle, &data, &game, &preferences)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|v| v);
+    if !pending.as_ref().is_ok_and(|result| result.will_close) {
+        state.2.store(false, std::sync::atomic::Ordering::Release);
+    }
+    let result = pending?;
+    if result.will_close {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            app.exit(0);
+        });
+    }
+    Ok(result)
 }
 
 fn app_file(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
@@ -147,6 +234,27 @@ pub fn save_preferences(
     let path = app_file(&app, "preferences.json")?;
     // Preserve corrupt preference data rather than silently replacing it.
     persistence::load_preferences(&path)?;
+    if !(1..=10).contains(&preferences.sample_interval_secs) {
+        return Err("Sampling interval must be 1–10 seconds".into());
+    }
+    if preferences.process_matches.len() > 10000 {
+        return Err("Too many tracking overrides".into());
+    }
+    for path in preferences.process_matches.values() {
+        if !std::path::Path::new(path).is_absolute()
+            || !std::path::Path::new(path)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            return Err("Tracking matches must be absolute .exe paths".into());
+        }
+    }
+    if path.exists() && !path.with_extension("v0.2.backup.json").exists() {
+        persistence::atomic_write(
+            &path.with_extension("v0.2.backup.json"),
+            &std::fs::read(&path).map_err(|e| e.to_string())?,
+        )?;
+    }
     preferences.favorites.sort();
     preferences.favorites.dedup();
     persistence::atomic_write(
@@ -201,4 +309,93 @@ pub async fn reset_custom_artwork(
     tauri::async_runtime::spawn_blocking(move || artwork.reset_custom(&directory, &id))
         .await
         .map_err(|e| format!("Artwork task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_statistics(app: tauri::AppHandle) -> Result<crate::session::StatsReport, String> {
+    let path = app_file(&app, "statistics.sqlite3")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::database::report(&crate::database::open(&path)?)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+fn revisions(state: &LibraryLock) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let games: Vec<_> = state
+        .1
+        .lock()
+        .map_err(|_| "Library cache unavailable")?
+        .values()
+        .cloned()
+        .collect();
+    let info = crate::updates::local_info(&games, &crate::epic::manifest_directory());
+    Ok(games
+        .iter()
+        .map(|g| {
+            let root = crate::storage::root(g)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (g.id().to_owned(), format!("{root}|{:?}", info.get(g.id())))
+        })
+        .collect())
+}
+#[tauri::command(async)]
+pub fn get_storage(
+    app: tauri::AppHandle,
+    state: State<'_, LibraryLock>,
+) -> Result<Vec<crate::storage::StorageMeasurement>, String> {
+    crate::storage::cached(
+        &crate::database::open(&app_file(&app, "statistics.sqlite3")?)?,
+        &revisions(&state)?,
+    )
+}
+#[tauri::command]
+pub async fn measure_storage(
+    app: tauri::AppHandle,
+    state: State<'_, LibraryLock>,
+    storage: State<'_, crate::storage::StorageState>,
+    id: String,
+) -> Result<crate::storage::StorageMeasurement, String> {
+    use std::sync::atomic::Ordering;
+    let game = known_game(&state, &id)?;
+    let root = crate::storage::root(&game)?;
+    let revision = revisions(&state)?.remove(&id).unwrap_or_default();
+    let path = app_file(&app, "statistics.sqlite3")?;
+    if storage
+        .busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Another storage scan is already running".into());
+    }
+    storage.cancel.store(false, Ordering::Release);
+    let cancel = storage.cancel.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let value = crate::storage::measure(&id, &root, &cancel)?;
+        crate::storage::save(&crate::database::open(&path)?, &value, &revision)?;
+        Ok(value)
+    })
+    .await
+    .map_err(|e| e.to_string());
+    storage.busy.store(false, Ordering::Release);
+    result?
+}
+#[tauri::command]
+pub fn cancel_storage(storage: State<'_, crate::storage::StorageState>) {
+    storage
+        .cancel
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+#[tauri::command(async)]
+pub fn open_platform_updates(app: tauri::AppHandle, platform: String) -> Result<(), String> {
+    crate::updates::open_platform(&app, &platform)
+}
+
+#[tauri::command(async)]
+pub fn get_session_samples(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Vec<crate::session::TelemetrySample>, String> {
+    let db = crate::database::open(&app_file(&app, "statistics.sqlite3")?)?;
+    db.prepare("SELECT timestamp,game_cpu,game_ram,system_cpu,system_ram,gpu,gpu_memory FROM samples WHERE session_id=?1 ORDER BY timestamp DESC LIMIT 120").and_then(|mut q|q.query_map([id],|r|Ok(crate::session::TelemetrySample{timestamp:r.get(0)?,game_cpu_percent:r.get(1)?,game_ram_bytes:r.get(2)?,system_cpu_percent:r.get(3)?,system_ram_bytes:r.get(4)?,gpu_percent:r.get(5)?,gpu_memory_bytes:r.get(6)?}))?.collect()).map_err(|e|e.to_string())
 }

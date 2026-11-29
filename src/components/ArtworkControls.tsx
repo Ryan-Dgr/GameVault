@@ -12,7 +12,7 @@ export function ArtworkControls({ game }: { game: Game }) {
     finally { setBusy(false); }
   };
   return <div>
-    <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" aria-label="Choose custom artwork" disabled={busy} onChange={e => {
+    <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={busy} onChange={e => {
       const file = e.currentTarget.files?.[0]; e.currentTarget.value = "";
       if (file) void run(() => artworkService.setCustom(game.id, file));
     }} />

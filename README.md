@@ -1,158 +1,77 @@
-# GameVault 0.2
+# GameVault 0.4
 
-A Windows 11 desktop game library using Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS 4, and Lucide. This update improves the existing application; the original manual-game data file is unchanged.
+Windows 11 game library built with Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS and Lucide. See the [v0.4 release notes](docs/V0_4.md). Original v0.2 notes are archived in [docs/V0_2.md](docs/V0_2.md).
 
-## Start
+## Run, build and check
 
-Run from PowerShell:
+PowerShell from `C:\Projecten\GameVault`:
 
 ```powershell
-cd C:\Projecten\GameVault
+# Session-only PATH adjustment for the tools already installed on this machine:
+$env:PATH = 'C:\Program Files\nodejs;C:\Users\ryand\.cargo\bin;' + $env:PATH
 npm ci
 npm run tauri dev
 ```
 
-If the installed tools are missing from your terminal's PATH, this session-only adjustment uses the installations found on this machine:
+Tauri's pre-start command builds the standalone tracker automatically. `npm run dev` alone is a browser preview without local library operations. Prerequisites: compatible Node, stable Rust/MSVC, Microsoft C++ Build Tools and WebView2. No system dependencies are installed silently.
 
 ```powershell
-$env:PATH = 'C:\Program Files\nodejs;C:\Users\ryand\.cargo\bin;' + $env:PATH
-npm run tauri dev
-```
-
-Prerequisites remain Node compatible with Vite, Rust stable/MSVC, Microsoft C++ Build Tools, and WebView2. No system dependencies are installed automatically. `npm run dev` is a browser-only preview: local library operations require the desktop app. `npm run tauri build` creates a production installer; installer packaging was not tested in this update.
-
-## Features
-
-- Compact charcoal interface with Library, Favorites, and Settings; instant search; All / Steam / Epic Games / Local filters; name and platform sorting; responsive cover grid; installation details; loading, empty, and error states.
-- Existing read-only Steam discovery, multiple-library VDF parsing, validated AppIDs, and launching through `steam://rungameid/<AppID>`.
-- Epic discovery from `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests\*.item`. Corrupt manifests produce individual warnings. Incomplete installs and DLC/extras with a different parent application are skipped. Games need an existing absolute installation folder. Application IDs are deduplicated using their catalog identity.
-- Epic launcher detection through its registered protocol executable, standard installation folders, and uninstall registry entries. Epic launches through `com.epicgames.launcher://apps/<namespace>%3A<catalogItemId>%3A<appName>?action=launch&silent=true`. Legacy manifests without both catalog fields use the AppName form. Names shown to users are never used as launch identifiers.
-- Persistent favorites, platform filter, and sort order. No Recently Played navigation is shown because playtime tracking does not exist yet.
-- Steam portrait cover artwork and separate larger hero artwork from Steam's public CDN, cached locally. High-resolution portrait artwork is tried first; unavailable assets use the standard portrait or header fallback. A missing hero can reuse an existing cover.
-- Custom JPEG/PNG/WebP artwork for any game through **Choose cover**. This copies a validated, normalized image into GameVault's own storage. Reset removes only that custom cached image. Epic/local games use a neutral fallback unless you choose a cover; there is no title matching, scraping, external API key, or account login.
-- Existing manual executable entry, duplicate checking, shell-free process launching, and removal of library entries.
-
-Steam/Epic handle authentication, DRM, launcher prompts, and updates. A successful protocol request means the OS accepted the request; GameVault cannot confirm that a game subsequently reached its menu. Manual launch success means process creation succeeded, not that the process stayed running. Launching games was not exercised during this update.
-
-## Artwork and security
-
-The Rust artwork service constructs HTTPS URLs only for `shared.fastly.steamstatic.com/store_item_assets/steam/apps/<numeric-appid>/`. Redirects are disabled. No arbitrary URL can be passed from React or an Epic manifest.
-
-Downloads have connection/request timeouts, an 8 MB encoded size limit, allowed image MIME types, byte-level format detection, decoder limits of 8192 pixels per side and 96 MB allocation, and JPEG normalization. SVG and executable content are rejected. Cache filenames are SHA-256 hashes of stable game IDs, preventing metadata from becoming filesystem paths. Writes are atomic.
-
-Cards load near the viewport through IntersectionObserver. The frontend deduplicates requests and allows at most four in flight; the backend uses per-game locks to prevent competing image writes. Network requests and decoding run in `spawn_blocking`, because a blocking HTTP client must not run directly on Tauri's async executor.
-
-Existing valid cache files are returned before constructing an HTTP client, including after a restart. Failed artwork requests get a one-hour negative cache to avoid repeated downloads on startup. **Retry artwork** bypasses the negative cache; it preserves valid cached artwork. Network failure never removes an existing valid cover.
-
-The webview loads only local images through Tauri's asset protocol, scoped to `$APPDATA/artwork/*` (Tauri's app-specific data directory). CSP remains enabled. The frontend receives neither general filesystem nor opener permissions; backend commands open only the validated platform schemes or a saved manual executable. No installed game files or launcher manifests are modified.
-
-## Storage and compatibility
-
-Tauri resolves the app directory, normally `%APPDATA%\com.personal.gamevault\` on Windows:
-
-```text
-manual-games.json  Original v0.1 format; preserved without migration
-preferences.json   Favorites, platform filter, sort order
-artwork/           Normalized cached covers/heroes, custom covers, failure markers
-```
-
-Settings shows the actual manual-library path. Missing JSON files use defaults. Corrupt files are reported and preserved; write operations do not silently replace corrupt data. Manual entries and preferences use independent files and atomic replacement. Favorite IDs remain saved when a drive is temporarily disconnected.
-
-There were no existing manual-game entries on the machine used for desktop verification. Compatibility is covered by a test that reads the original raw v0.1 JSON, writes preferences, and verifies that the manual file is unchanged byte-for-byte.
-
-## Main code
-
-```text
-src-tauri/src/
-  steam.rs        Steam discovery, VDF parsing, Steam launch URI
-  epic.rs         Epic metadata parsing, launcher detection, Epic launch URI
-  artwork.rs      Bounded fetching, decoding, local/custom cache
-  launching.rs    Platform dispatch and manual executable launching
-  persistence.rs  App-data paths, manual JSON, preferences, atomic writes
-  models.rs       Authoritative game/library/preference types
-  commands.rs     Tauri IPC and backend game-ID resolution
-  lib.rs          App setup, command registration, managed services
-src/
-  App.tsx                       Navigation, selection, notifications
-  App.css                       Minimal theme, Tailwind, responsive layouts
-  components/                   Covers, custom-artwork controls, details, manual-entry modal
-  pages/                        Library and Settings
-  hooks/                        Library refresh and serialized preference saves
-  services/models.ts            TypeScript DTOs generated from Rust
-  services/library.ts           Typed IPC, labels, errors
-  services/collection.ts        Search, filters, favorites, sorting
-  services/artwork.ts           Request queue, deduplication, cache invalidation
-  services/*.test.ts            Frontend behavior tests
-```
-
-React handles presentation and transient state; Rust handles registry/filesystem access, game identity validation, image processing, persistence, and launching. The `Game` enum has separate Steam, Epic, and Manual variants. Launch URL construction stays in each platform adapter, while `launching.rs` dispatches through the enum. No generic plugin framework or state-management dependency is introduced.
-
-Game, Library, and Preferences TypeScript types are generated from Rust using the test-only `ts-rs` dependency. A normal Rust test checks that the checked-in TypeScript declarations match the Rust definitions. After intentionally editing these Rust DTOs, regenerate with:
-
-```powershell
-cargo test --manifest-path src-tauri/Cargo.toml export_frontend_types -- --ignored
-```
-
-## Verification
-
-```powershell
-npm run build
 npm test
-cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+npm run build
+cargo test --manifest-path src-tauri/Cargo.toml --lib
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml
+npm run tauri -- build --bundles nsis
 ```
 
-Opt-in checks (network/local installation dependent, never launch games):
+Installer output: `src-tauri\target\release\bundle\nsis`. For an unpackaged release use `npm run tauri -- build --no-bundle`, then run `src-tauri\target\release\gamevault.exe` with `gamevault-tracker.exe` beside it. Helper build script currently targets Windows x64.
 
-```powershell
-cargo test --manifest-path src-tauri/Cargo.toml live_steam_artwork -- --ignored --nocapture
-cargo test --manifest-path src-tauri/Cargo.toml local_discovery_report -- --ignored --nocapture
+## Using GameVault
+
+- **Library / Favorites:** the Library opens first. Continue playing and Recently played use local recorded history when available. Ctrl+K focuses game search. Favorites share the same covers, filters and sort options. Add local game includes a Windows executable picker. Settings → Show tools and software reveals recognized entries such as Steamworks Common Redistributables, Wallpaper Engine and dedicated servers.
+- **Launch behavior:** Settings offers Keep GameVault open (old behavior, no tracking), **Strict Low RAM** (supported launch handoff, then UI/WebView exit, no helper/tray/reopen) and **Low RAM + Tracking** (recommended for statistics; UI exits, session-scoped Rust helper remains). Strict cannot record live sessions.
+- **Tracking:** observes newly started non-launcher executables in Steam/Epic install folders; manual games match their saved executable. Game details let you save an exact observation executable when automatic matching is unreliable. This does not alter launching or DRM. Process detection is approximate, not guaranteed for every game.
+- **Stats:** actual recorded total/per-game playtime, last played, session average, most played and daily/weekly/monthly bars. No historical playtime is invented/imported. UTC periods group by session start, including sessions crossing midnight. Failed attempts are visible and not counted as gameplay.
+- **Telemetry:** opt-in CPU/RAM and available Windows GPU counters at 1/2/5/10 seconds. Unsupported metrics show Unavailable. FPS, frame times, 1% lows and temperatures remain unavailable. See [performance and optional PresentMon setup](docs/PERFORMANCE.md).
+- **Storage:** game details → Measure folder. Asynchronous, cancellable measurements are cached and marked stale after install metadata changes. Size sorting uses known values first. Total storage sums known entries; shared folders may overlap. Values are logical file sizes, not uniquely allocated disk.
+- **Artwork:** Steam CDN/custom covers remain. Fortnite can use its identity-validated installed splash, normalized into app cache for offline reuse. Other Epic games retain manual/fallback artwork without a verified source. No title guessing, authentication-cache scraping or invented keys.
+- **Updates:** local installed versions/builds with date/source; Steam downloads and Epic library actions open the original launcher. Rescan after updating there. Remote availability/progress/queues remain unknown rather than inferred from installation.
+- **Fullscreen/controller:** toolbar toggle or F11, F11 returns windowed. Enable standard Gamepad API navigation in Settings. D-pad/stick move; A selects; B backs out; shoulders change sections. Visible focus scrolls into view. Polling requires a connected standard controller, fullscreen, enabled, visible and focused window. Keyboard/mouse remain available.
+- **GameVault updater:** the separate card on Updates shows local configuration status and enables checks only for a configured HTTPS release source and signing public key. See the [updater configuration](docs/UPDATER.md).
+
+A successful launch request means supported Steam/Epic protocol acceptance or manual process creation, not proof a game reached its menu. GameVault never terminates Steam, Epic or a game to save memory.
+
+## Data compatibility
+
+Default: `%APPDATA%\com.personal.gamevault`; actual manual-library path appears in Settings.
+
+```text
+manual-games.json                 Original format, unchanged
+preferences.json                  Existing fields plus v0.3 options
+preferences.v0.2.backup.json       One-time backup before preferences upgrade
+artwork/                          Existing covers retained
+statistics.sqlite3                Additive schema v2: sessions/samples/size cache
+statistics.v1.backup.sqlite3       Only when migrating a v1 SQLite database
+tracking/                         Temporary jobs; errors retained for diagnosis
 ```
 
-Results during this update:
+Old preferences retain favorites/filter/sort and receive safe defaults. Corrupt JSON is reported and preserved. SQLite migrations use transactions and back up prior schemas; newer unsupported schemas are rejected. Existing cached covers are not regenerated. Tests cover original manual JSON, preferences, favorites and artwork compatibility.
 
-- TypeScript/Vite production build and eight Vitest tests passed.
-- Rust formatting, compilation checks, and Clippy with warnings denied passed. Windows emitted harmless incremental-cache hard-link warnings and copied files instead.
-- Nineteen ordinary Rust tests passed. Three explicit-only tests are skipped by default: live CDN download, real local discovery, and model generation. All three were run separately and passed.
-- Existing Steam parsing and multiple-library tests passed. Epic tests cover complete/legacy/malformed/missing-field manifests, incomplete installs, DLC, identifier injection, duplicate entries, missing directories, and partial scan failures.
-- Persistence tests verify the original manual JSON format, independent preferences, atomic replacement, and corrupt-data preservation.
-- Artwork tests cover unsupported/corrupt/oversized images, fixed CDN URLs, safe filenames, local cache reuse with no HTTP client, custom image/reset behavior, negative caching, and offline hero fallback.
-- Frontend tests cover combined search/platform/favorite filters, natural name sorting, platform sorting, missing favorites, request deduplication, four-request concurrency, failed IPC retry, invalidation, and custom-file rejection.
-- Live read-only discovery found **5 Steam entries and 1 Epic game**, with both launchers detected and zero scan warnings. Steam manifests can include installed applications/tools as well as games.
-- Live Portal portrait and hero downloads passed; a fresh service read the resulting cover without constructing an HTTP client.
-- The actual Tauri app was reviewed: real Steam covers and Hogwarts Legacy hero loaded through the scoped asset protocol, Fortnite showed the intended fallback and correct Epic identity/version/install folder, platform filtering worked, search showed a no-results state, and a test favorite appeared in Favorites and saved to disk. That test favorite was removed afterward, and All / A–Z were restored.
-- A blocking-client runtime panic found during desktop testing was fixed by moving artwork work to `spawn_blocking`; the restarted app loaded artwork successfully.
-- Game launches, installer packaging, the native custom-file picker interaction, and exhaustive testing across window sizes were not performed. Custom-image storage/validation was exercised in Rust tests.
+Set `GAMEVAULT_DATA_DIR` to an **absolute** disposable directory for isolated tests. All data moves to that profile; asset access is restricted to its artwork directory. Remove the variable to return to normal storage. Fixtures do not populate the normal profile with fake sessions.
 
-Earlier Phase 1 notes described Windows application-control/socket restrictions. Those restrictions did not block the final v0.2 test run or the desktop verification; system security settings were not changed.
+No Git repository was present. Original source checkpoint: `.checkpoints\gamevault-v0.2-restorable.zip`; baseline executable: `.checkpoints\gamevault-v0.2.exe`.
 
-## Manual acceptance checks
+## Architecture and v0.3 verification history
 
-1. Start `npm run tauri dev`; compare Steam and Epic entries to their launchers and inspect the details before clicking Play.
-2. Verify Steam and Epic each open the intended game through the original launcher. Check any authentication/update prompts there. This remains a local acceptance check, not an already verified launch result.
-3. Search, filter each platform, change sorting, and favorite a game. Restart and check the saved favorite, filter, and sort.
-4. Choose a JPEG/PNG/WebP cover for an Epic/local game; restart, check it remains, then reset it. Reject SVG/corrupt/oversized inputs.
-5. Restart without a network connection after caching covers. Cached artwork should remain available; uncached artwork should show the neutral fallback. Reconnect and use Retry artwork if needed.
-6. Add a trusted `.exe`, restart, then remove the entry. Confirm the original game files remain. Try a missing executable, relative path, non-.exe file, and duplicate path.
-7. Resize the window; check keyboard focus, the details layout, modal Escape behavior, missing-launcher states, and disconnected library drives.
+[Architecture, changed modules and five Rust concepts](docs/ARCHITECTURE.md) explains the boundary: Rust handles local discovery, launching, persistence and sampling; React handles views, choices, input and focus. Generated DTOs and a contract test keep IPC types consistent.
 
-## Three Rust concepts in this update
+Final automated checks: **29 Rust tests passed, 3 explicitly ignored; 12 frontend tests passed; TypeScript/Vite and Clippy passed.** Ignored tests are live CDN, local discovery and intentional DTO generation. Local discovery was additionally run explicitly. Junction safety passed outside the filesystem sandbox, without administrator elevation.
 
-1. **Enums and exhaustive matching.** `Game::Epic` carries Epic-specific identity fields, while `Game::Steam` carries an AppID. This maps to a TypeScript discriminated union. Rust's `match` makes the compiler require a launch branch for every platform, and generated TS types keep the same contract in React.
-2. **`Arc<Mutex<T>>` and ownership across threads.** `Arc` shares ownership of the artwork service; `Mutex` grants one caller at a time access to mutable cache/client state. JavaScript promises usually coordinate work on one event loop; Rust worker threads can access memory concurrently, so ownership and synchronization must be explicit.
-3. **Async versus blocking work.** An async function resembles a TypeScript promise, but blocking HTTP/image operations still occupy a thread and may manage their own runtime. `spawn_blocking(move || ...)` transfers owned data into a dedicated blocking worker; `.await` receives its result without tying up Tauri's async executor or the UI thread.
+Isolated desktop smoke tests verified launch error handling; Strict UI/WebView exit without helper; Tracking UI/WebView exit while a disposable process remained alive; SQLite session completion, CPU/RAM samples and helper exit; fullscreen/F11; local Fortnite artwork; local version/build display; cancellable size workflow. [Benchmarks and exact limits](docs/PERFORMANCE.md) distinguish release measurements from debug observations.
 
-## Remaining scope
+Actual Steam/Epic gameplay, physical controllers, Radeon game GPU counters, PresentMon capture, installer installation and signed self-updating still require manual verification.
 
-Epic automatic artwork is deliberately absent without a reliable account-free source; custom covers are available. Existing artwork is not automatically refreshed/evicted. There is no playtime tracking, recently played list, statistics, Xbox/GOG/EA integration, update dashboard, game downloading, or self-managed updating. Steam/Epic protocol acknowledgements cannot prove a game subsequently launched successfully. Multiple simultaneous GameVault instances are not coordinated for writes; use one instance.
+The **v0.3 NSIS installer built successfully**. Release Strict handoff verified the fixture alive with zero remaining UI/WebViews/helpers. The Stats page displayed a real saved fixture session and CPU/RAM samples; the updater check returned its explicit unconfigured state. Idle summed working set was 403.95 MiB versus a fresh v0.2 baseline of 390.29 MiB. Tracking without telemetry used 8.72 MiB and no WebViews. These are measured short runs, not promised physical RAM savings; full details are in the performance document.
 
-## Sources consulted
+## Later releases
 
-- [Steamworks library artwork specifications](https://partner.steamgames.com/doc/store/assets/libraryassets)
-- [Verified Steam portrait endpoint example](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/400/library_600x900.jpg)
-- [Verified Steam hero endpoint example](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/400/library_hero.jpg)
-- [Playnite Epic adapter source: local manifests and namespace/item/application launcher URLs](https://github.com/JosefNemec/PlayniteExtensions/blob/master/source/Libraries/EpicLibrary/EpicLauncher.cs)
-- [Tauri 2 asset protocol scope](https://v2.tauri.app/security/asset-protocol/)
-- [ts-rs generation and Serde compatibility](https://docs.rs/ts-rs/11.1.0/ts_rs/trait.TS.html)
+Test process profiles against real multi-process/anti-cheat games; validate physical Xbox-compatible controllers and Radeon counters; optionally import validated PresentMon frame records; configure/test signed releases; expand Epic identity-based artwork only with legitimate sources; improve crossing-midnight calendar attribution. No permanent services or independent Steam/Epic patching are planned.

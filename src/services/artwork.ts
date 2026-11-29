@@ -2,7 +2,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { call } from "./library";
 
 export type ArtworkKind = "cover" | "hero";
-export type ArtworkResult = { path: string | null; source: "steam" | "custom" | "fallback"; message: string | null };
+export type ArtworkResult = { path: string | null; source: "steam" | "local" | "custom" | "fallback"; message: string | null };
 type LoadedArtwork = ArtworkResult & { url: string | null };
 const requests = new Map<string, Promise<LoadedArtwork>>();
 const subscribers = new Map<string, Set<() => void>>();

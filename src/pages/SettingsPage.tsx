@@ -1,8 +1,69 @@
-import type { Library } from "../services/library";
-export function SettingsPage({ library, loading, onRefresh }: { library: Library | null; loading: boolean; onRefresh: () => void }) {
-  return <section className="settings-page"><h1>Settings</h1><section className="settings-section"><h2>Game sources</h2><dl className="source-status"><dt>Steam</dt><dd>{!library ? "Unavailable" : library.steamFound ? "Detected" : "Not detected"}</dd><dt>Epic Games Launcher</dt><dd>{!library ? "Unavailable" : library.epicFound ? "Detected" : "Not detected"}</dd></dl><button className="secondary-button" onClick={onRefresh} disabled={loading}>{loading ? "Scanning…" : "Rescan installed games"}</button>{!!library?.libraryPaths.length && <><h3>Steam libraries</h3>{library.libraryPaths.map(path => <p className="path-value" key={path}>{path}</p>)}</>}{library?.epicManifestPath && <><h3>Epic manifests</h3><p className="path-value">{library.epicManifestPath}</p></>}</section>
-    <section className="settings-section"><h2>Storage</h2><p>Manual entries, favorites, preferences, and artwork stay on this computer.</p><p className="path-value">{library?.dataPath || "Open the desktop app to see the data location."}</p><p className="small">Existing manual games are preserved. Removing an entry does not delete game files.</p></section>
-    <section className="settings-section"><h2>Artwork</h2><p>Steam covers download from Steam’s public CDN and are cached for offline use. Missing images use a neutral fallback.</p><p>For Epic and local games, choose your own cover in the game details. GameVault does not match games by title or access your Epic account.</p></section>
-    <section className="settings-section"><h2>About</h2><p>GameVault 0.2.0</p><p className="small">Launchers manage their own games and updates. Playtime tracking and additional platforms are not implemented.</p></section>
+import { Gamepad2, HardDrive, Radar, SlidersHorizontal } from "lucide-react";
+import type { Library, Preferences } from "../services/library";
+import { appVersion } from "../services/desktop";
+
+type Props = {
+  library: Library | null; loading: boolean; onRefresh: () => void; preferences: Preferences;
+  ready: boolean; update: (change: (preferences: Preferences) => Preferences) => void; controllerStatus: string;
+  fullscreen: boolean; onControllerView: () => void;
+};
+
+const profiles = [
+  ["keepOpen", "Keep GameVault open", "Keep the library open after the launcher accepts the request. Session tracking is off."],
+  ["strict", "Strict Low RAM", "Close GameVault and WebView2 after handoff. No tray or session helper stays running."],
+  ["tracking", "Low RAM + Tracking", "Close the interface after handoff and record gameplay with a helper that exits when the session ends."],
+] as const;
+
+export function SettingsPage({ library, loading, onRefresh, preferences, ready, update, controllerStatus, fullscreen, onControllerView }: Props) {
+  const tracking = preferences.launchMode === "tracking";
+  return <section className="settings-page">
+    <header className="page-heading"><div><h1 tabIndex={-1}>Settings</h1><p className="small page-description">Manage launch behavior, library sources and controls.</p></div><span className="small">GameVault {appVersion}</span></header>
+    <div className="settings-grid">
+      <div className="settings-column">
+      <section className="settings-section">
+        <h2 className="action-row"><SlidersHorizontal size={19} /> Launch behavior</h2>
+        <fieldset className="launch-profiles" disabled={!ready}>
+          <legend className="sr-only">Launch profile</legend>
+          {profiles.map(([value, title, description]) => <label className="profile" key={value}>
+            <input type="radio" name="launch-mode" value={value} checked={preferences.launchMode === value} onChange={() => update(p => ({ ...p, launchMode: value }))} />
+            <span><strong>{title}</strong><small>{description}</small></span>
+          </label>)}
+        </fieldset>
+      </section>
+      <section className="settings-section">
+        <h2 className="action-row"><Radar size={19} /> Performance &amp; tracking</h2>
+        <label className="setting-check"><input type="checkbox" disabled={!ready || !tracking} checked={preferences.telemetryEnabled} onChange={e => update(p => ({ ...p, telemetryEnabled: e.target.checked }))} /> Record hardware telemetry</label>
+        <label className="setting-field">Sampling interval<select disabled={!ready || !tracking} value={preferences.sampleIntervalSecs} onChange={e => update(p => ({ ...p, sampleIntervalSecs: Number(e.target.value) }))}>{[1, 2, 5, 10].map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
+        {!tracking && <p className="small">Select Low RAM + Tracking to change these controls.</p>}
+        <p className="small">The interval controls session observation and optional CPU, RAM and supported GPU sampling. FPS, frame times and temperatures are unavailable.</p>
+        <p className="small">Detailed samples are retained for up to 30 days and 100,000 rows. You can set an exact process executable in a game's details when automatic matching misses it.</p>
+      </section>
+      </div>
+      <div className="settings-column">
+      <section className="settings-section">
+        <h2 className="action-row"><HardDrive size={19} /> Game sources</h2>
+        <dl className="source-status">
+          <dt>Steam</dt><dd>{!library ? "Unavailable" : library.steamFound ? "Detected" : "Not detected"}</dd>
+          <dt>Epic Games Launcher</dt><dd>{!library ? "Unavailable" : library.epicFound ? "Detected" : "Not detected"}</dd>
+          <dt>Local executables</dt><dd>{library ? library.games.filter(game => game.platform === "manual").length : "Unavailable"}</dd>
+        </dl>
+        <label className="setting-check"><input type="checkbox" disabled={!ready} checked={preferences.showTools} onChange={e => update(p => ({ ...p, showTools: e.target.checked }))} /> Show tools and software</label>
+        <button className="secondary-button" onClick={onRefresh} disabled={loading}>{loading ? "Scanning…" : "Rescan installed games"}</button>
+        {library && <p className="small">Last metadata scan {library.scanDurationMs.toFixed(1)} ms</p>}
+        <details><summary>Library paths and local data</summary>
+          {!!library?.libraryPaths.length && <><h3>Steam libraries</h3>{library.libraryPaths.map(path => <p className="path-value" key={path}>{path}</p>)}</>}
+          {library?.epicManifestPath && <><h3>Epic manifests</h3><p className="path-value">{library.epicManifestPath}</p></>}
+          <h3>Local data</h3><p className="path-value">{library?.dataPath || "Available in the desktop app"}</p>
+        </details>
+      </section>
+      <section className="settings-section">
+        <h2 className="action-row"><Gamepad2 size={19} /> Controller</h2>
+        <label className="setting-check"><input type="checkbox" disabled={!ready} checked={preferences.controllerEnabled} onChange={e => update(p => ({ ...p, controllerEnabled: e.target.checked }))} /> Enable controller navigation in fullscreen</label>
+        <p role="status" className="small">{controllerStatus}</p>
+        <p className="small">Use the D-pad or left stick to move, A to select, B to go back, and the shoulder buttons to change sections. Press F11 to switch between fullscreen and windowed mode.</p>
+        <button className="secondary-button" onClick={onControllerView}><Gamepad2 size={16} /> {fullscreen ? "Return to windowed" : "Open controller view"}</button>
+      </section>
+      </div>
+    </div>
   </section>;
 }
