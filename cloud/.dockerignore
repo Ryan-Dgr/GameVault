@@ -1,5 +1,11 @@
 *
 !Dockerfile
 !config.mjs
+!library.mjs
 !network.mjs
 !server.mjs
+!web/
+web/*
+!web/index.html
+!web/dashboard.css
+!web/dashboard.mjs
