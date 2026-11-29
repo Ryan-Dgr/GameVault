@@ -1,4 +1,4 @@
-# GameVault 0.4.2
+# GameVault 0.4.3
 
 Windows 11 game library built with Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS and Lucide. See the [v0.4.1 release notes](docs/V0_4_1.md) and the [v0.4 redesign notes](docs/V0_4.md).
 
@@ -39,7 +39,7 @@ Installer output: `src-tauri\target\release\bundle\nsis`. For an unpackaged rele
 - **Artwork:** Steam CDN/custom covers remain. Fortnite can use its identity-validated installed splash, normalized into app cache for offline reuse. Other Epic games retain manual/fallback artwork without a verified source. No title guessing, authentication-cache scraping or invented keys.
 - **Updates:** local installed versions/builds with date/source; Steam downloads and Epic library actions open the original launcher. Rescan after updating there. Remote availability/progress/queues remain unknown rather than inferred from installation.
 - **Fullscreen/controller:** toolbar toggle or F11, F11 returns windowed. Enable standard Gamepad API navigation in Settings. D-pad/stick move; A selects; B backs out; shoulders change sections. Visible focus scrolls into view. Polling requires a connected standard controller, fullscreen, enabled, visible and focused window. Keyboard/mouse remain available.
-- **GameVault updater:** GameVault checks GitHub Releases once after loading the Library. Use Check now on Updates to check manually. Installation requires a click and a verified release signature. [Updater setup](docs/UPDATER.md)
+- **GameVault updater:** GameVault checks GitHub Releases once after loading the Library. An available update appears above the current page with **Update now** and **Dismiss**. Use **Updates → Check now** to check manually. Installation requires a click and a verified release signature. [Updater setup](docs/UPDATER.md)
 
 A successful launch request means supported Steam/Epic protocol acceptance or manual process creation, not proof a game reached its menu. GameVault never terminates Steam, Epic or a game to save memory.
 

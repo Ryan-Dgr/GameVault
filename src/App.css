@@ -56,7 +56,8 @@ small, .small { font-size: .8125rem; color: var(--muted); }
 .library-status { color: var(--muted); justify-content: space-between; padding: 0 .55rem; font-size: .75rem; }
 .library-status i { width: .42rem; height: .42rem; border-radius: 50%; background: var(--muted); }
 .library-status i.online { background: var(--success); }
-main { overflow: auto; padding: 1.65rem clamp(1rem, 2.5vw, 2.25rem) 2rem; scrollbar-color: #4a4655 var(--canvas); }
+.workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; --workspace-inline: clamp(1rem, 2.5vw, 2.25rem); }
+main { flex: 1; min-height: 0; overflow: auto; padding: 1.65rem var(--workspace-inline) 2rem; scrollbar-color: #4a4655 var(--canvas); }
 main > section { width: 100%; max-width: 1680px; margin-inline: auto; }
 .skip-link { position: fixed; top: .5rem; left: .5rem; z-index: 10; padding: .55rem .8rem; background: var(--raised); transform: translateY(-160%); }
 .skip-link:focus { transform: none; }
@@ -206,7 +207,16 @@ td small { display: block; }
 .setting-field { display: grid; gap: .32rem; font-size: .9rem; }
 input:is([type=checkbox], [type=radio]) { accent-color: var(--accent); }
 .updater { display: grid; gap: .6rem; }
-.update-banner { margin-bottom: 1rem; }
+.update-banner {
+  display: grid; gap: .55rem; align-self: center; flex: none;
+  width: calc(100% - 2 * var(--workspace-inline)); max-width: 1680px;
+  max-height: 45dvh; overflow: auto; margin-block-start: 1rem; padding: .7rem .9rem;
+  border: 1px solid #5c4b7b; border-radius: .7rem; background: #252034;
+}
+.update-offer-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .55rem 1rem; }
+.update-offer-heading strong { overflow-wrap: anywhere; }
+.update-release-notes summary { cursor: pointer; color: var(--muted); font-size: .875rem; }
+.update-release-notes pre { margin-top: .4rem; }
 .update-banner progress, .updater progress { max-width: 100%; accent-color: var(--accent); }
 .updater button { justify-self: start; }
 .status-label { color: var(--muted); }

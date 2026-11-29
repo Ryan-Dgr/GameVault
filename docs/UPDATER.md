@@ -1,6 +1,6 @@
 # Signed GameVault updates
 
-GameVault uses GitHub Releases as its HTTPS update source. The manifest is at the latest published release. A check runs once, around five seconds after the Library loads. Updates also has a **Check now** button. Installation requires an explicit click, a verified package signature and no running tracker. GameVault closes its SQLite connection before launching setup. [GitHub update manifest](https://github.com/Ryan-Dgr/GameVault/releases/latest/download/latest.json)
+GameVault uses GitHub Releases as its HTTPS update source. The manifest is at the latest published release. A check runs once, around five seconds after the Library loads. **Updates → Check now** also checks manually. An available update appears above the current page with **Update now** and **Dismiss**. Dismissing it hides that version's banner for the current app session. The **Updates** page still offers installation. Installation requires an explicit click, a verified package signature and no running tracker. GameVault closes its SQLite connection before launching setup. [GitHub update manifest](https://github.com/Ryan-Dgr/GameVault/releases/latest/download/latest.json)
 
 ## Set up production signing
 

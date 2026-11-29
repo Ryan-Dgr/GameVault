@@ -209,36 +209,40 @@ export default function App() {
         <div className="library-status"><span><i className={library ? "online" : ""} />{library ? "Local library" : "Library"}</span><span>v{appVersion}</span></div>
       </div>
     </aside>
-    <main id="content" ref={main} tabIndex={-1}>
-      {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> Controller view <span>Arrow keys / D-pad to move · Enter / A to select · Esc / B to go back · F11 for windowed</span></p>}
-      {(error || preferenceError || storage.error || windowError) && <div className="message error-message" role="alert">
-        <AlertCircle size={18} /><span>{error || preferenceError || storage.error || windowError}</span>
-        {error && <button className="text-button" onClick={() => void refresh()}>Retry scan</button>}
-      </div>}
-      {!!library?.warnings.length && <details className="warnings"><summary>{library.warnings.length} library {library.warnings.length === 1 ? "notice" : "notices"}</summary><ul>{library.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
-      {page !== "updates" && appUpdater.showBanner && <section className="settings-section update-banner" aria-label="GameVault update">
-        <div className="dialog-heading"><h2>GameVault update</h2><button className="text-button" disabled={appUpdater.busy === "installing"} onClick={appUpdater.dismiss}>Dismiss</button></div>
-        <UpdateOffer updater={appUpdater} />
+    <div className="workspace">
+      {appUpdater.showBanner && <section className="update-banner" aria-label="GameVault update">
+        <UpdateOffer updater={appUpdater} onDismiss={() => {
+          appUpdater.dismiss();
+          main.current?.focus({ preventScroll: true });
+        }} />
       </section>}
-      {libraryPage && selected ? <GameDetail key={selected.id} game={selected}
-        busy={removing || !!launching || !ready} launching={launching === selected.id}
-        favorite={preferences.favorites.includes(selected.id)} preferencesReady={ready}
-        onFavorite={() => favorite(selected.id)} onClose={closeDetail} from={page === "favorites" ? "Favorites" : "Library"}
-        onLaunch={() => void launch(selected)} onRemove={() => void remove()} onStats={() => goTo("stats")}
-        info={library?.details[selected.id]} activity={statistics.report?.games.find(game => game.gameId === selected.id)}
-        activityState={statistics.loading ? "Loading…" : statistics.error ? "Unavailable" : "No recorded sessions"}
-        launcherAvailable={selected.platform === "steam" ? library?.steamFound : library?.epicFound}
-        notice={launchNotice?.id === selected.id ? launchNotice : undefined}>
-        <GameOptions game={selected} info={library?.details[selected.id]} size={storage.sizes[selected.id]} busyId={storage.busyId} measure={() => void storage.measure(selected.id)} cancel={storage.cancel} preferences={preferences} ready={ready} update={update} />
-      </GameDetail> : libraryPage ? <LibraryPage library={library} games={games} recent={page === "library" ? recent : []}
-        loading={loading} query={query} setQuery={setQuery} searchRef={search} preferences={preferences}
-        preferencesReady={ready} updatePreferences={update} favoritesOnly={page === "favorites"}
-        onSelect={openDetail} onAdd={openAdd} onFavorite={favorite} sizes={storage.sizes} onRefresh={() => { void refresh(); void statistics.refresh(); }}
-        onPlay={game => void launch(game)} launching={launching} notice={launchNotice} />
-      : page === "settings" ? <SettingsPage library={library} loading={loading} onRefresh={() => void refresh()} preferences={preferences} ready={ready} update={update} controllerStatus={controllerStatus} fullscreen={fullscreen} onControllerView={() => void toggleFullscreen()} />
-      : page === "stats" ? <StatsPage {...statistics} />
-      : <UpdatesPage library={library} refresh={refresh} updater={appUpdater} />}
-    </main>
+      <main id="content" ref={main} tabIndex={-1}>
+        {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> Controller view <span>Arrow keys / D-pad to move · Enter / A to select · Esc / B to go back · F11 for windowed</span></p>}
+        {(error || preferenceError || storage.error || windowError) && <div className="message error-message" role="alert">
+          <AlertCircle size={18} /><span>{error || preferenceError || storage.error || windowError}</span>
+          {error && <button className="text-button" onClick={() => void refresh()}>Retry scan</button>}
+        </div>}
+        {!!library?.warnings.length && <details className="warnings"><summary>{library.warnings.length} library {library.warnings.length === 1 ? "notice" : "notices"}</summary><ul>{library.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
+        {libraryPage && selected ? <GameDetail key={selected.id} game={selected}
+          busy={removing || !!launching || !ready} launching={launching === selected.id}
+          favorite={preferences.favorites.includes(selected.id)} preferencesReady={ready}
+          onFavorite={() => favorite(selected.id)} onClose={closeDetail} from={page === "favorites" ? "Favorites" : "Library"}
+          onLaunch={() => void launch(selected)} onRemove={() => void remove()} onStats={() => goTo("stats")}
+          info={library?.details[selected.id]} activity={statistics.report?.games.find(game => game.gameId === selected.id)}
+          activityState={statistics.loading ? "Loading…" : statistics.error ? "Unavailable" : "No recorded sessions"}
+          launcherAvailable={selected.platform === "steam" ? library?.steamFound : library?.epicFound}
+          notice={launchNotice?.id === selected.id ? launchNotice : undefined}>
+          <GameOptions game={selected} info={library?.details[selected.id]} size={storage.sizes[selected.id]} busyId={storage.busyId} measure={() => void storage.measure(selected.id)} cancel={storage.cancel} preferences={preferences} ready={ready} update={update} />
+        </GameDetail> : libraryPage ? <LibraryPage library={library} games={games} recent={page === "library" ? recent : []}
+          loading={loading} query={query} setQuery={setQuery} searchRef={search} preferences={preferences}
+          preferencesReady={ready} updatePreferences={update} favoritesOnly={page === "favorites"}
+          onSelect={openDetail} onAdd={openAdd} onFavorite={favorite} sizes={storage.sizes} onRefresh={() => { void refresh(); void statistics.refresh(); }}
+          onPlay={game => void launch(game)} launching={launching} notice={launchNotice} />
+        : page === "settings" ? <SettingsPage library={library} loading={loading} onRefresh={() => void refresh()} preferences={preferences} ready={ready} update={update} controllerStatus={controllerStatus} fullscreen={fullscreen} onControllerView={() => void toggleFullscreen()} />
+        : page === "stats" ? <StatsPage {...statistics} />
+        : <UpdatesPage library={library} refresh={refresh} updater={appUpdater} />}
+      </main>
+    </div>
     {adding && <AddGameDialog onClose={closeAdd} onAdded={refresh} />}
   </div>;
 }

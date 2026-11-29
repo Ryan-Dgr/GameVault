@@ -45,7 +45,7 @@ export function UpdatesPage({ library, refresh, updater }: { library: Library | 
       <p className="status-label" role="status">{updater.status?.message ?? "Check GitHub Releases for a signed update."}</p>
       <button className="secondary-button" disabled={!!updater.busy} onClick={() => void updater.check()}>{updater.busy === "checking" ? "Checking…" : "Check now"}</button>
       {updater.checkError && <p className="error-text" role="alert">{updater.checkError}</p>}
-      <UpdateOffer updater={updater} />
+      {!updater.showBanner && <UpdateOffer updater={updater} />}
     </section>
   </section>;
 }
