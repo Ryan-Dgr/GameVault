@@ -16,8 +16,8 @@ GameVault uses GitHub Releases as its HTTPS update source. The manifest is at th
 
 2. Commit only `src-tauri/updater.pub` from the generated pair. The build requires it and the CLI includes it in the release configuration. Back up the encrypted private key in two independent secure places, such as a password manager and an offline encrypted backup. Keep the signing password in your password manager. Existing installations trust this key, so keep using the same pair for updates.
 3. On GitHub under **Settings → Secrets and variables → Actions**, create `TAURI_SIGNING_PRIVATE_KEY` with the private file contents and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` with its password. Keep the private key and password outside the repo, logs and chat.
-4. For a release, set the same version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and both lockfiles. Push a matching tag such as `v0.4.1`. The [release workflow](../.github/workflows/release.yml) builds the Windows x64 NSIS installer with the tracker and publishes the installer, `.sig` and `latest.json` on GitHub Releases.
-5. Verify those three assets appear on the latest stable release and that the manifest lists the expected version and Windows download. The manifest and its package must be downloadable without GitHub credentials for the desktop updater to use them. Updater package signing is separate from Windows Authenticode signing. [Tauri updater](https://v2.tauri.app/plugin/updater/) · [Tauri Action inputs](https://github.com/tauri-apps/tauri-action/blob/v1/action.yml)
+4. For a release, set the same version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and both lockfiles. Add Markdown release notes under `docs/releases` with the tag as the filename, for example `v0.4.4.md`. Push the matching tag. The [release workflow](../.github/workflows/release.yml) runs Windows CI first and builds the signed Windows x64 NSIS installer. It publishes the installer, `.sig` and `latest.json` together. The manifest uses a direct GitHub Releases download and includes the release notes.
+5. Verify those three assets appear on the latest stable release and that the manifest lists the expected version and Windows download. The manifest and its package must be downloadable without GitHub credentials for the desktop updater to use them. Updater package signing is separate from Windows Authenticode signing. [Tauri updater](https://v2.tauri.app/plugin/updater/)
 
 ## Test v0.4.1 to v0.4.2
 
@@ -27,4 +27,4 @@ GameVault uses GitHub Releases as its HTTPS update source. The manifest is at th
 4. With a disposable tracked session running, confirm that **Install and restart** asks you to finish the session. After it ends, start the update and confirm download progress, relaunch and the new version.
 5. Verify that manual entries, favorites, preferences, custom covers and statistics still open and that the helper launches and exits for a disposable game. Test interrupted downloads and an invalid signature with disposable build and release fixtures.
 
-The in-app release-to-release test is pending until both production releases are published.
+The owner confirmed that GameVault updated in-app from v0.4.1 to v0.4.2. A live test of the direct v0.4.4 download requires its published release.

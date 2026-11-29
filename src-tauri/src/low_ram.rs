@@ -8,7 +8,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command},
     time::{Duration, Instant},
 };
 
@@ -64,20 +64,15 @@ pub fn launch(
     game: &Game,
     preferences: &Preferences,
 ) -> Result<LaunchOutcome, String> {
-    if preferences.launch_mode != LaunchMode::Tracking {
+    if preferences.launch_mode == LaunchMode::Strict {
         launching::launch(app, game)?;
-        let closes = preferences.launch_mode == LaunchMode::Strict;
         return Ok(LaunchOutcome {
-            will_close: closes,
+            will_close: true,
             tracking: false,
-            message: if closes {
-                "Launch request accepted. Closing GameVault without a tracker."
-            } else {
-                "Launch request accepted. Session tracking is disabled in Keep open mode."
-            }
-            .into(),
+            message: "Launch request accepted. Closing GameVault without a tracker.".into(),
         });
     }
+    let mut command = Command::new(helper_path()?);
     let job = SessionJob {
         id: uuid::Uuid::new_v4().to_string(),
         game_id: game.id().into(),
@@ -91,23 +86,46 @@ pub fn launch(
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let path = directory.join(format!("{}.json", job.id));
     persistence::atomic_write(&path, &serde_json::to_vec(&job).map_err(|e| e.to_string())?)?;
-    let mut command = Command::new(helper_path()?);
     command.arg("--job").arg(&path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000 | 0x00000200); // no console; independent process group
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Could not start tracking helper: {e}"))?;
+    let mut child = command.spawn().map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        format!("Could not start tracking helper: {e}")
+    })?;
+    let handoff = hand_off(app, game, &path, &mut child);
+    if handoff.is_err() {
+        let _ = std::fs::write(path.with_extension("abort"), b"abort");
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    handoff?;
+    Ok(LaunchOutcome {
+        will_close: preferences.launch_mode == LaunchMode::Tracking,
+        tracking: true,
+        message:
+            "Launch request accepted. The session tracker will wait for a matching game process."
+                .into(),
+    })
+}
+
+fn hand_off(
+    app: &tauri::AppHandle,
+    game: &Game,
+    path: &Path,
+    child: &mut Child,
+) -> Result<(), String> {
     let wait = Instant::now();
     while !path.with_extension("ready").exists() {
         if let Ok(error) = std::fs::read_to_string(path.with_extension("error")) {
             return Err(error);
         }
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            return Err("Tracking helper exited before launch; GameVault will remain open".into());
+            return Err("Tracking helper exited before launch. GameVault remains open.".into());
         }
         if wait.elapsed() > Duration::from_secs(8) {
             let _ = child.kill();
@@ -115,16 +133,8 @@ pub fn launch(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    if let Err(error) = launching::launch(app, game) {
-        let _ = std::fs::write(path.with_extension("abort"), b"abort");
-        return Err(error);
-    }
-    std::fs::write(path.with_extension("armed"),b"armed").map_err(|e|format!("Game launch was handed off, but tracking could not be armed; GameVault remains open: {e}"))?;
-    Ok(LaunchOutcome {
-        will_close: true,
-        tracking: true,
-        message:
-            "Launch request accepted. The session tracker will wait for a matching game process."
-                .into(),
+    launching::launch(app, game)?;
+    std::fs::write(path.with_extension("armed"), b"armed").map_err(|e| {
+        format!("Game launch was handed off, but tracking could not be armed. GameVault remains open: {e}")
     })
 }

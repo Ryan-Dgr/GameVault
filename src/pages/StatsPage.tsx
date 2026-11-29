@@ -32,7 +32,7 @@ export function StatsPage({ report, error, loading, refresh }: ReturnType<typeof
         <div><dt><Gamepad2 size={16} /> Games played</dt><dd>{report.games.length}</dd></div>
         <div><dt><Timer size={16} /> Average session</dt><dd>{duration(report.averageSeconds)}</dd></div>
       </dl>
-      {!report.totalSessions && <div className="empty-state"><Clock3 size={26} /><h2>No recorded playtime</h2><p>Select Low RAM + Tracking before launching a game to record a session.</p></div>}
+      {!report.totalSessions && <div className="empty-state"><Clock3 size={26} /><h2>No recorded playtime</h2><p>Play a game with Keep GameVault open or Low RAM + Tracking selected to record a session.</p></div>}
       {periods.length > 0 && <div className="stats-grid">
         <section className="settings-section">
           <div className="collection-heading">
@@ -50,7 +50,7 @@ export function StatsPage({ report, error, loading, refresh }: ReturnType<typeof
               <span>{point.period}</span>
             </li>)}
           </ul></div>
-          <p className="small">Sessions are grouped by their local start date.</p>
+          <p className="small">Sessions are grouped by the date and time zone where they started.</p>
         </section>
         <section className="settings-section">
           <h2>Most played</h2>

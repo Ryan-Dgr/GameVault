@@ -36,6 +36,7 @@ export default function App() {
   const { library, loading, error, refresh } = useLibrary();
   const { preferences, ready, error: preferenceError, update, flush } = usePreferences();
   const statistics = useStatistics();
+  const refreshStatistics = statistics.refresh;
   const storage = useStorage(library);
   const appUpdater = useAppUpdater(!!library && isTauri(), flush);
   const [page, setPage] = useState<Page>("library");
@@ -68,8 +69,9 @@ export default function App() {
     setSelectedId(undefined);
     setPage(next);
     main.current?.scrollTo(0, 0);
+    if (next === "stats") void refreshStatistics(true);
     if (moveFocus) focusContent();
-  }, [focusContent]);
+  }, [focusContent, refreshStatistics]);
   const openDetail = (game: Game, opener: string) => {
     detailOpener.current = opener;
     setSelectedId(game.id);
@@ -165,6 +167,7 @@ export default function App() {
       const outcome = await libraryService.launch(game.id);
       closing = outcome.willClose;
       setLaunchNotice({ id: game.id, text: outcome.message, error: false });
+      if (outcome.tracking && !closing) void refreshStatistics(true);
     } catch (error) {
       setLaunchNotice({ id: game.id, text: errorMessage(error), error: true });
     } finally {

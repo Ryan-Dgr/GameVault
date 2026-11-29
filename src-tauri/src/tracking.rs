@@ -32,12 +32,16 @@ fn ignored_executable(path: &Path) -> bool {
         "gamevault-tracker.exe",
     ]
     .contains(&name.as_str())
+        || ["_eac.exe", "_eac_eos.exe", "_be.exe"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
         || [
             "launcher",
             "bootstrap",
             "crash",
             "anticheat",
             "anti-cheat",
+            "battleye",
             "uninstall",
             "setup",
             "prereq",
@@ -153,10 +157,8 @@ pub fn run(job_path: &Path) -> Result<(), String> {
     {
         return Err("Invalid tracking job identity".into());
     }
-    let parent = job_path
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("Invalid tracking directory")?;
+    let directory = job_path.parent().ok_or("Invalid tracking directory")?;
+    let parent = directory.parent().ok_or("Invalid data directory")?;
     let mut db = database::open(&parent.join("statistics.sqlite3"))?;
     let device_id = crate::device::load_or_create(parent)?;
     let mut system = System::new();
@@ -169,10 +171,17 @@ pub fn run(job_path: &Path) -> Result<(), String> {
     if helper_started == 0 {
         return Err("Could not identify tracker start time".into());
     }
-    database::reserve(&db, &job, &device_id, helper_pid, helper_started)?;
+    database::reserve(
+        &mut db,
+        &job,
+        directory,
+        &device_id,
+        helper_pid,
+        helper_started,
+    )?;
     let result = track_reserved(job_path, &job, &mut db, &mut system);
     if let Err(error) = result {
-        return match database::finish(&db, &job.id, "interrupted", None, None, None) {
+        return match database::interrupt_with_error(&db, &job.id, &error) {
             Ok(()) => Err(error),
             Err(finish_error) => Err(format!(
                 "{error}; could not close interrupted session: {finish_error}"
@@ -232,6 +241,9 @@ fn track_reserved(
         last_tick = tick;
         let was_waiting = started.is_none();
         if was_waiting {
+            if !database::is_pending(db, &job.id)? {
+                return Ok(());
+            }
             let waiting = tick.duration_since(detection);
             let launcher_running = waiting >= DETECTION_WINDOW
                 && launcher.is_some_and(|name| {
@@ -281,7 +293,9 @@ fn track_reserved(
                 batch.push(sample);
             }
             if was_waiting || last_flush.elapsed() > Duration::from_secs(15) {
-                database::checkpoint(db, &job.id, start, last_seen, observed_seconds, &batch)?;
+                if !database::checkpoint(db, &job.id, start, last_seen, observed_seconds, &batch)? {
+                    return Ok(());
+                }
                 batch.clear();
                 last_flush = Instant::now();
             }
@@ -293,8 +307,10 @@ fn track_reserved(
         }
         thread::sleep(interval);
     }
-    if let Some(start) = started {
-        database::checkpoint(db, &job.id, start, last_seen, observed_seconds, &batch)?;
+    if let Some(start) = started
+        && !database::checkpoint(db, &job.id, start, last_seen, observed_seconds, &batch)?
+    {
+        return Ok(());
     }
     let status = if completed {
         "completed"
@@ -371,6 +387,19 @@ mod tests {
         assert!(matches(&matcher, Path::new(r"C:\Games\One\bin\Game.exe")));
         assert!(!matches(&matcher, Path::new(r"C:\Games\OneMore\Game.exe")));
         assert!(!matches(&matcher, Path::new(r"C:\Games\One\Launcher.exe")));
+        for name in [
+            "FortniteClient-Win64-Shipping_EAC_EOS.exe",
+            "Game_EAC.exe",
+            "Game_BE.exe",
+            "BEService_BattlEye.exe",
+            "EasyAntiCheat_EOS.exe",
+        ] {
+            assert!(!matches(&matcher, &Path::new(r"C:\Games\One").join(name)));
+        }
+        assert!(matches(
+            &matcher,
+            Path::new(r"C:\Games\One\FortniteClient-Win64-Shipping.exe")
+        ));
         assert!(matches(
             &ProcessMatch::Exact(r"C:\Games\One\SomethingLauncher.exe".into()),
             Path::new(r"c:\games\one\somethinglauncher.exe")

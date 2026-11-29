@@ -54,7 +54,6 @@ pub fn open(path: &Path) -> Result<Connection, String> {
                     .map_err(|error| error.to_string())?;
             }
             let id = crate::device::load_or_create(data)?;
-            let offset = local_offset(&tx, now())?;
             tx.execute_batch(
                 "ALTER TABLE sessions ADD COLUMN device_id TEXT NOT NULL DEFAULT '';
                 ALTER TABLE sessions ADD COLUMN tz_offset_minutes INTEGER NOT NULL DEFAULT 0;
@@ -62,8 +61,14 @@ pub fn open(path: &Path) -> Result<Connection, String> {
                 ALTER TABLE sessions ADD COLUMN synced_at REAL;",
             )
             .map_err(|error| error.to_string())?;
-            tx.execute("UPDATE sessions SET device_id=?1, tz_offset_minutes=?2, updated_at=COALESCE(last_seen,started_at)", params![id,offset])
-                .map_err(|error| error.to_string())?;
+            tx.execute(
+                "UPDATE sessions SET device_id=?1,
+                tz_offset_minutes=(unixepoch(COALESCE(started_at, ?2),'unixepoch','localtime')
+                    - unixepoch(COALESCE(started_at, ?2),'unixepoch')) / 60,
+                updated_at=COALESCE(last_seen,started_at)",
+                params![id, now().floor()],
+            )
+            .map_err(|error| error.to_string())?;
             SCHEMA_VERSION
         };
         tx.pragma_update(None, "user_version", target)
@@ -129,8 +134,9 @@ pub fn recover(connection: &Connection) -> Result<(), String> {
 }
 
 pub fn reserve(
-    connection: &Connection,
+    connection: &mut Connection,
     job: &SessionJob,
+    directory: &Path,
     device_id: &str,
     pid: u32,
     start: u64,
@@ -148,8 +154,40 @@ pub fn reserve(
     };
     let timestamp = now();
     let offset = local_offset(connection, timestamp)?;
-    connection.execute("INSERT INTO sessions(id,game_id,game_name,platform,status,helper_pid,helper_started,method,limitations,device_id,tz_offset_minutes,updated_at) VALUES(?1,?2,?3,?4,'pending',?5,?6,?7,?8,?9,?10,?11)", params![job.id,job.game_id,job.game_name,job.platform,pid,start,method,limitation,device_id,offset,timestamp]).map_err(|e| format!("A tracker may already be active for this game, or statistics could not be saved: {e}"))?;
-    Ok(())
+    let tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let active: Option<(String, String)> = tx
+        .query_row(
+            "SELECT id,status FROM sessions WHERE game_id=?1 AND status IN ('pending','running')",
+            [&job.game_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some((id, status)) = active {
+        if status == "running" {
+            return Err("This game already has a tracked session. If you just closed it, wait a few seconds and try again.".into());
+        }
+        let id = uuid::Uuid::parse_str(&id).map_err(|_| "Invalid pending tracking job identity")?;
+        if !["armed", "abort"]
+            .iter()
+            .any(|extension| directory.join(format!("{id}.{extension}")).is_file())
+        {
+            return Err(
+                "GameVault is already handing off this game. Try again in a moment.".into(),
+            );
+        }
+        // The write transaction orders a retry against the old helper's first checkpoint.
+        tx.execute(
+            "UPDATE sessions SET status='interrupted', updated_at=?2,
+            limitations=limitations || ' Waiting was replaced by a new Play request.' WHERE id=?1",
+            params![id.to_string(), timestamp],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.execute("INSERT INTO sessions(id,game_id,game_name,platform,status,helper_pid,helper_started,method,limitations,device_id,tz_offset_minutes,updated_at) VALUES(?1,?2,?3,?4,'pending',?5,?6,?7,?8,?9,?10,?11)", params![job.id,job.game_id,job.game_name,job.platform,pid,start,method,limitation,device_id,offset,timestamp]).map_err(|e| format!("Could not save the tracking reservation: {e}"))?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn checkpoint(
@@ -159,12 +197,12 @@ pub fn checkpoint(
     last_seen: f64,
     duration: f64,
     samples: &[TelemetrySample],
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let tx = connection.transaction().map_err(|e| e.to_string())?;
     let offset = local_offset(&tx, started)?;
     let updated = tx.execute("UPDATE sessions SET status='running',started_at=?2,last_seen=?3,duration=?4,tz_offset_minutes=CASE WHEN started_at IS NULL THEN ?5 ELSE tz_offset_minutes END,updated_at=?6 WHERE id=?1 AND status IN ('pending','running') AND duration<=?4", params![id,started,last_seen,duration,offset,now()]).map_err(|e| e.to_string())?;
     if updated == 0 {
-        return Ok(());
+        return Ok(false);
     }
     {
         let mut insert = tx
@@ -185,7 +223,25 @@ pub fn checkpoint(
                 .map_err(|e| e.to_string())?;
         }
     }
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+pub fn is_pending(connection: &Connection, id: &str) -> Result<bool, String> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND status='pending')",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
+}
+
+pub fn interrupt_with_error(connection: &Connection, id: &str, error: &str) -> Result<(), String> {
+    connection.execute("UPDATE sessions SET status='interrupted',ended_at=last_seen,updated_at=?2,
+        limitations=limitations || ' Tracker error: ' || ?3 WHERE id=?1 AND status IN ('pending','running')",
+        params![id, now(), error]).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn finish(
@@ -208,14 +264,9 @@ pub fn finish(
     Ok(())
 }
 
-fn periods(
-    connection: &Connection,
-    format: &str,
-    modifier: &str,
-    limit: u32,
-) -> Result<Vec<PeriodStats>, String> {
-    connection.prepare("SELECT strftime(?1,started_at,'unixepoch',?2),SUM(duration) FROM sessions WHERE started_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT ?3")
-        .and_then(|mut query| query.query_map(params![format, modifier, limit], |row| Ok(PeriodStats { period: row.get(0)?, seconds: row.get(1)? }))?.collect())
+fn periods(connection: &Connection, format: &str, limit: u32) -> Result<Vec<PeriodStats>, String> {
+    connection.prepare("SELECT strftime(?1,started_at + tz_offset_minutes * 60,'unixepoch'),SUM(duration) FROM sessions WHERE started_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT ?2")
+        .and_then(|mut query| query.query_map(params![format, limit], |row| Ok(PeriodStats { period: row.get(0)?, seconds: row.get(1)? }))?.collect())
         .map_err(|error| error.to_string())
 }
 
@@ -230,7 +281,7 @@ pub fn report(connection: &Connection) -> Result<StatsReport, String> {
         .map_err(|e| e.to_string())?;
     let games = connection.prepare("SELECT game_id,game_name,SUM(duration),COUNT(*),MAX(COALESCE(last_seen,started_at)) FROM sessions WHERE started_at IS NOT NULL GROUP BY game_id ORDER BY SUM(duration) DESC")
         .and_then(|mut q| q.query_map([], |r| Ok(GameStats{game_id:r.get(0)?,name:r.get(1)?,seconds:r.get(2)?,sessions:r.get(3)?,last_played:r.get(4)?}))?.collect()).map_err(|e| e.to_string())?;
-    let recent = connection.prepare("SELECT id,game_id,game_name,platform,status,started_at,ended_at,duration,method,limitations,ended_normally,avg_cpu,peak_ram,avg_gpu,device_id,tz_offset_minutes,updated_at,synced_at FROM sessions ORDER BY COALESCE(started_at,last_seen,0) DESC,rowid DESC LIMIT 50")
+    let recent = connection.prepare("SELECT id,game_id,game_name,platform,status,started_at,ended_at,duration,method,limitations,ended_normally,avg_cpu,peak_ram,avg_gpu,device_id,tz_offset_minutes,updated_at,synced_at FROM sessions ORDER BY status IN ('pending','running') DESC,COALESCE(started_at,last_seen,updated_at,0) DESC,rowid DESC LIMIT 50")
         .and_then(|mut q| q.query_map([], |r| Ok(SessionRecord{id:r.get(0)?,game_id:r.get(1)?,game_name:r.get(2)?,platform:r.get(3)?,status:r.get(4)?,started_at:r.get(5)?,ended_at:r.get(6)?,duration_seconds:r.get(7)?,tracking_method:r.get(8)?,limitations:r.get(9)?,ended_normally:r.get(10)?,avg_cpu_percent:r.get(11)?,peak_ram_bytes:r.get(12)?,avg_gpu_percent:r.get(13)?,device_id:r.get(14)?,tz_offset_minutes:r.get(15)?,updated_at:r.get(16)?,synced_at:r.get(17)?,avg_fps:None,low_fps:None}))?.collect()).map_err(|e| e.to_string())?;
     Ok(StatsReport {
         total_seconds: seconds,
@@ -241,22 +292,11 @@ pub fn report(connection: &Connection) -> Result<StatsReport, String> {
             0.0
         },
         games,
-        daily: periods(connection, "%Y-%m-%d", "localtime", 30)?,
-        weekly: periods(connection, "%G-W%V", "localtime", 12)?,
-        monthly: periods(connection, "%Y-%m", "localtime", 12)?,
+        daily: periods(connection, "%Y-%m-%d", 30)?,
+        weekly: periods(connection, "%G-W%V", 12)?,
+        monthly: periods(connection, "%Y-%m", 12)?,
         recent,
     })
-}
-
-pub fn active_for(connection: &Connection, game: &str) -> Result<Option<String>, String> {
-    connection
-        .query_row(
-            "SELECT id FROM sessions WHERE game_id=?1 AND status IN ('pending','running')",
-            [game],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -268,40 +308,32 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let db = open(&directory.path().join("stats.db")).unwrap();
         // 2024-12-29 23:30 UTC is Monday in UTC+01, and 2024-12-31 23:30 is January there.
-        db.execute_batch("INSERT INTO sessions(id,game_id,game_name,platform,status,helper_pid,helper_started,method,limitations,started_at,duration)
-            VALUES ('a','g','Game','manual','completed',0,0,'exact','',unixepoch('2024-12-29 23:30:00'),20),
-                   ('b','g','Game','manual','completed',0,0,'exact','',unixepoch('2024-12-31 23:30:00'),40);").unwrap();
-        let days = periods(&db, "%Y-%m-%d", "+01:00", 30).unwrap();
+        db.execute_batch("INSERT INTO sessions(id,game_id,game_name,platform,status,helper_pid,helper_started,method,limitations,started_at,duration,tz_offset_minutes)
+            VALUES ('a','g','Game','manual','completed',0,0,'exact','',unixepoch('2024-12-29 23:30:00'),20,60),
+                   ('b','g','Game','manual','completed',0,0,'exact','',unixepoch('2024-12-31 23:30:00'),40,60),
+                   ('c','g','Game','manual','completed',0,0,'exact','',unixepoch('2025-01-01 00:30:00'),30,-60);").unwrap();
+        let result = report(&db).unwrap();
         assert_eq!(
-            days.iter()
+            result
+                .daily
+                .iter()
                 .map(|row| row.period.as_str())
                 .collect::<Vec<_>>(),
-            ["2025-01-01", "2024-12-30"]
+            ["2025-01-01", "2024-12-31", "2024-12-30"]
         );
-        let weeks = periods(&db, "%G-W%V", "+01:00", 12).unwrap();
-        assert_eq!(weeks.len(), 1);
-        assert_eq!(weeks[0].period, "2025-W01");
-        assert_eq!(weeks[0].seconds, 60.0);
-        assert_eq!(
-            periods(&db, "%Y-%m", "+01:00", 12).unwrap()[0].period,
-            "2025-01"
-        );
-        let expected: String = db
-            .query_row(
-                "SELECT date('2024-12-31 23:30:00','localtime')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(report(&db).unwrap().daily[0].period, expected);
+        assert_eq!(result.weekly.len(), 1);
+        assert_eq!(result.weekly[0].period, "2025-W01");
+        assert_eq!(result.weekly[0].seconds, 90.0);
+        assert_eq!(result.monthly[0].period, "2025-01");
+        assert_eq!(result.monthly[1].seconds, 50.0);
     }
     #[test]
     fn migrations_checkpoints_and_duplicate_protection() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stats.db");
         let mut db = open(&path).unwrap();
-        let job = SessionJob {
-            id: "test".into(),
+        let mut job = SessionJob {
+            id: uuid::Uuid::new_v4().to_string(),
             game_id: "manual:1".into(),
             game_name: "Real fixture".into(),
             platform: "manual".into(),
@@ -317,12 +349,31 @@ mod tests {
             .unwrap()
             .start_time();
         let device = crate::device::load_or_create(dir.path()).unwrap();
-        reserve(&db, &job, &device, pid, start).unwrap();
-        assert!(reserve(&db, &job, &device, pid, start).is_err());
-        checkpoint(&mut db, "test", 1700000000.0, 1700000060.0, 60.0, &[]).unwrap();
-        checkpoint(&mut db, "test", 1700000000.0, 1700000020.0, 20.0, &[]).unwrap();
-        finish(&db, "test", "completed", None, None, None).unwrap();
-        checkpoint(&mut db, "test", 1700000000.0, 1700000070.0, 70.0, &[]).unwrap();
+        reserve(&mut db, &job, dir.path(), &device, pid, start).unwrap();
+        let pending_id = std::mem::replace(&mut job.id, uuid::Uuid::new_v4().to_string());
+        let mut retry_db = open(&path).unwrap();
+        assert!(
+            reserve(&mut retry_db, &job, dir.path(), &device, pid, start)
+                .unwrap_err()
+                .contains("already handing off")
+        );
+        std::fs::write(dir.path().join(format!("{pending_id}.armed")), b"armed").unwrap();
+        reserve(&mut retry_db, &job, dir.path(), &device, pid, start).unwrap();
+        assert!(!is_pending(&db, &pending_id).unwrap());
+        assert!(is_pending(&db, &job.id).unwrap());
+        assert!(!checkpoint(&mut db, &pending_id, 1700000000.0, 1700000002.0, 2.0, &[]).unwrap());
+        let superseded = &report(&db).unwrap().recent[1];
+        assert_eq!(superseded.status, "interrupted");
+        assert!(superseded.started_at.is_none());
+        assert!(checkpoint(&mut db, &job.id, 1700000000.0, 1700000060.0, 60.0, &[]).unwrap());
+        assert!(
+            reserve(&mut retry_db, &job, dir.path(), &device, pid, start)
+                .unwrap_err()
+                .contains("already has a tracked session")
+        );
+        assert!(!checkpoint(&mut db, &job.id, 1700000000.0, 1700000020.0, 20.0, &[]).unwrap());
+        finish(&db, &job.id, "completed", None, None, None).unwrap();
+        assert!(!checkpoint(&mut db, &job.id, 1700000000.0, 1700000070.0, 70.0, &[]).unwrap());
         assert_eq!(report(&db).unwrap().total_seconds, 60.0);
         assert_eq!(report(&db).unwrap().games[0].last_played, 1700000060.0);
         assert_eq!(report(&open(&path).unwrap()).unwrap().total_sessions, 1);
@@ -381,7 +432,7 @@ mod tests {
         assert_eq!(report.recent[0].updated_at, Some(1100.0));
         assert_eq!(
             report.recent[0].tz_offset_minutes,
-            local_offset(&db, now()).unwrap()
+            local_offset(&db, 1000.0).unwrap()
         );
         assert_eq!(report.recent[0].synced_at, None);
         assert_eq!(report.recent[0].avg_gpu_percent, None);

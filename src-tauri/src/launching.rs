@@ -30,7 +30,12 @@ pub fn launch(app: &tauri::AppHandle, game: &Game) -> Result<(), String> {
             let mut child = std::process::Command::new(&path)
                 .current_dir(parent)
                 .spawn()
-                .map_err(|e| format!("Could not start executable: {e}"))?;
+                .map_err(|error| {
+                    if error.raw_os_error() == Some(740) {
+                        return "Windows requires administrator approval for this executable. Launch it through its Windows shortcut.".into();
+                    }
+                    format!("Could not start executable: {error}")
+                })?;
             // Reap the child without blocking the UI. Launch acknowledgement is not playtime tracking.
             std::thread::spawn(move || {
                 let _ = child.wait();

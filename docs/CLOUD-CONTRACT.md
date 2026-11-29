@@ -4,13 +4,18 @@ This document defines a proposed `POST /v1/sessions` payload. The desktop app st
 
 A session ID is a stable UUID v4. The server should accept retries for the same ID and identical payload as the same session. A conflicting payload for an existing ID returns HTTP 409. A device ID is created once per data directory and survives upgrades. It is an identifier for this installation and carries no authentication authority.
 
-Timestamps are Unix seconds in UTC and can contain fractional seconds. `tzOffsetMinutes` is the local UTC offset of the observed start, or of the attempt when no start was observed. The v2 migration backfills the current offset as an approximation for older rows. `durationSeconds` sums observed gameplay intervals. An attempt with a null `startedAt` has zero observed seconds and must be excluded from gameplay counts and playtime. Unknown summary values are null.
+Upload only finished records with status `completed`, `interrupted`, `notDetected` or `handoffFailed`. Include an interrupted attempt that never detected gameplay as a zero-duration record with null start and end times.
+
+Steam and Epic IDs identify games across installations. Manual IDs are installation-specific. The server must scope those IDs to the device and support explicit linking to a shared game before combining statistics across devices. Titles and executable paths are unsuitable as shared identifiers.
+
+Timestamps are Unix seconds in UTC and can contain fractional seconds. `tzOffsetMinutes` is the local UTC offset of the observed start, or of the attempt when no start was observed. Starting with v0.4.4, the v2 migration calculates it using the recorded timestamp and the computer's time-zone rules. Earlier migrations approximated it using the offset at migration time. Compute the session's calendar date using its saved offset. `durationSeconds` sums observed gameplay intervals. An attempt with a null `startedAt` has zero observed seconds and must be excluded from gameplay counts and playtime. Unknown summary values are null.
+
+`/v1` clients may add optional fields at the top level or in summaries. Receivers validate the known fields and ignore unknown fields, including when comparing retries of the known payload. Changes to required fields, meanings or the status enum require a new API version.
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "additionalProperties": false,
   "required": [
     "id", "deviceId", "gameId", "gameName", "platform", "status", "startedAt",
     "endedAt", "durationSeconds", "tzOffsetMinutes", "trackingMethod", "summaries"
@@ -29,7 +34,6 @@ Timestamps are Unix seconds in UTC and can contain fractional seconds. `tzOffset
     "trackingMethod": { "enum": ["exactExecutable", "installDirectory"] },
     "summaries": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["avgCpuPercent", "peakRamBytes", "avgGpuPercent", "avgFps", "lowFps", "endedNormally"],
       "properties": {
         "avgCpuPercent": { "type": ["number", "null"], "minimum": 0 },

@@ -9,13 +9,13 @@ type Props = {
 };
 
 const profiles = [
-  ["keepOpen", "Keep GameVault open", "Keep the library open after the launcher accepts the request. Session tracking is off."],
+  ["keepOpen", "Keep GameVault open", "Keep the library open and record gameplay with a helper that exits when the session ends."],
   ["strict", "Strict Low RAM", "Close GameVault and WebView2 after handoff. No tray or session helper stays running."],
   ["tracking", "Low RAM + Tracking", "Close the interface after handoff and record gameplay with a helper that exits when the session ends."],
 ] as const;
 
 export function SettingsPage({ library, loading, onRefresh, preferences, ready, update, controllerStatus, fullscreen, onControllerView }: Props) {
-  const tracking = preferences.launchMode === "tracking";
+  const tracking = preferences.launchMode !== "strict";
   return <section className="settings-page">
     <header className="page-heading"><div><h1 tabIndex={-1}>Settings</h1><p className="small page-description">Manage launch behavior, library sources and controls.</p></div><span className="small">GameVault {appVersion}</span></header>
     <div className="settings-grid">
@@ -34,7 +34,7 @@ export function SettingsPage({ library, loading, onRefresh, preferences, ready, 
         <h2 className="action-row"><Radar size={19} /> Performance &amp; tracking</h2>
         <label className="setting-check"><input type="checkbox" disabled={!ready || !tracking} checked={preferences.telemetryEnabled} onChange={e => update(p => ({ ...p, telemetryEnabled: e.target.checked }))} /> Record hardware telemetry</label>
         <label className="setting-field">Sampling interval<select disabled={!ready || !tracking} value={preferences.sampleIntervalSecs} onChange={e => update(p => ({ ...p, sampleIntervalSecs: Number(e.target.value) }))}>{[1, 2, 5, 10].map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
-        {!tracking && <p className="small">Select Low RAM + Tracking to change these controls.</p>}
+        {!tracking && <p className="small">Select Keep GameVault open or Low RAM + Tracking to change these controls.</p>}
         <p className="small">The interval controls session observation and optional CPU, RAM and supported GPU sampling. FPS, frame times and temperatures are unavailable.</p>
         <p className="small">Detailed samples are retained for up to 30 days and 100,000 rows. You can set an exact process executable in a game's details when automatic matching misses it.</p>
       </section>

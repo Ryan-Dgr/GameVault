@@ -1,6 +1,6 @@
-# GameVault 0.4.3
+# GameVault 0.4.4
 
-Windows 11 game library built with Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS and Lucide. See the [v0.4.1 release notes](docs/V0_4_1.md) and the [v0.4 redesign notes](docs/V0_4.md).
+Windows 11 game library built with Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS and Lucide. See the [v0.4.4 Windows verification](docs/V0_4_4.md), the [v0.4.1 release notes](docs/V0_4_1.md) and the [v0.4 redesign notes](docs/V0_4.md).
 
 ## Run, build and check
 
@@ -31,9 +31,9 @@ Installer output: `src-tauri\target\release\bundle\nsis`. For an unpackaged rele
 ## Using GameVault
 
 - **Library / Favorites:** the Library opens first. Continue playing and Recently played use local recorded history when available. Ctrl+K focuses game search. Favorites share the same covers, filters and sort options. Add local game includes a Windows executable picker. Settings → Show tools and software reveals recognized entries such as Steamworks Common Redistributables, Wallpaper Engine and dedicated servers.
-- **Launch behavior:** Settings offers Keep GameVault open (old behavior, no tracking), **Strict Low RAM** (supported launch handoff, then UI/WebView exit, no helper/tray/reopen) and **Low RAM + Tracking** (recommended for statistics; UI exits, session-scoped Rust helper remains). Strict cannot record live sessions.
+- **Launch behavior:** **Keep GameVault open** keeps the library open and tracks the session. **Low RAM + Tracking** records the same session with the library closed. **Strict Low RAM** closes GameVault after handoff with no session helper.
 - **Tracking:** observes newly started non-launcher executables in Steam/Epic install folders; manual games match their saved executable. Game details let you save an exact observation executable when automatic matching is unreliable. This does not alter launching or DRM. Process detection is approximate, not guaranteed for every game.
-- **Stats:** recorded total and per-game playtime, last played, session average and most played. Days, ISO weeks and months group by local session start. Failed attempts appear with the session history and add zero gameplay.
+- **Stats:** recorded total and per-game playtime, last played, session average and most played. Stats refreshes during tracked sessions. Days, ISO weeks and months use the time zone recorded at the start of each session. Failed attempts appear with the session history and add zero gameplay.
 - **Telemetry:** opt-in CPU/RAM and available Windows GPU counters at 1/2/5/10 seconds. Unsupported metrics show Unavailable. FPS, frame times, 1% lows and temperatures remain unavailable. See [performance and optional PresentMon setup](docs/PERFORMANCE.md).
 - **Storage:** game details → Measure folder. Asynchronous, cancellable measurements are cached and marked stale after install metadata changes. Size sorting uses known values first. Total storage sums known entries; shared folders may overlap. Values are logical file sizes, not uniquely allocated disk.
 - **Artwork:** Steam CDN/custom covers remain. Fortnite can use its identity-validated installed splash, normalized into app cache for offline reuse. Other Epic games retain manual/fallback artwork without a verified source. No title guessing, authentication-cache scraping or invented keys.

@@ -6,14 +6,24 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
   windows-release:
+    needs: checks
+    permissions:
+      contents: write
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
           cache: npm
@@ -34,6 +44,10 @@ jobs:
           if (!(Test-Path -LiteralPath 'src-tauri/updater.pub') -or [string]::IsNullOrWhiteSpace((Get-Content src-tauri/updater.pub -Raw))) {
             throw 'Commit the public Tauri key to src-tauri/updater.pub before tagging the release.'
           }
+          $notes = "docs/releases/$env:GITHUB_REF_NAME.md"
+          if (!(Test-Path -LiteralPath $notes) -or [string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notes -Raw))) {
+            throw "Add release notes in $notes."
+          }
       - run: npm ci
       - name: Require updater signing secrets
         shell: pwsh
@@ -45,18 +59,22 @@ jobs:
               [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
             throw 'Configure the two Tauri updater signing secrets before releasing.'
           }
-      - name: Build, sign and upload the Windows installer
-        uses: tauri-apps/tauri-action@v1
+      - name: Build and sign the Windows installer
+        run: npm run tauri -- build --bundles nsis --ci
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: GameVault ${{ github.ref_name }}
-          releaseDraft: false
-          generateReleaseNotes: true
-          uploadUpdaterJson: true
-          updaterJsonPreferNsis: true
-          uploadUpdaterSignatures: true
-          args: --bundles nsis
+      - name: Publish installer, signature and update manifest together
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.Substring(1)
+          $installer = "src-tauri/target/release/bundle/nsis/GameVault_${version}_x64-setup.exe"
+          $notes = "docs/releases/$tag.md"
+          $manifest = Join-Path $env:RUNNER_TEMP 'latest.json'
+          node scripts/write-updater-manifest.mjs $env:GITHUB_REPOSITORY $tag $installer $notes $manifest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release create $tag $installer "$installer.sig" $manifest --repo $env:GITHUB_REPOSITORY --verify-tag --title "GameVault $tag" --notes-file $notes
+          exit $LASTEXITCODE

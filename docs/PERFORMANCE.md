@@ -2,7 +2,7 @@
 
 ## Lifecycle and accuracy
 
-Strict exits the UI with no helper; Keep open stays open; neither records sessions. Tracking snapshots existing PID/start identities, announces readiness, then the UI launches normally, arms it and exits. Failed handoff keeps UI open and aborts tracking. No game/launcher is killed.
+Keep GameVault open and Low RAM + Tracking use the same session helper. The helper snapshots existing process identities, announces readiness and starts observing after the launch handoff. Low RAM + Tracking closes the UI after handoff. Strict Low RAM closes the UI without starting a helper. Failed handoff keeps the UI open and aborts tracking.
 
 Detection requires the same new process in two consecutive observations. The deadline is **120 seconds** for manual games and whenever the relevant launcher is absent. After 120 seconds, a running `steam.exe` or `EpicGamesLauncher.exe` keeps detection open for its platform, up to **10 minutes total**. Automatic folder matching excludes known launcher, bootstrap, crash, anti-cheat and prerequisite filenames. A validated exact executable can match any filename. The initial process snapshot excludes already-running instances.
 
@@ -10,7 +10,7 @@ Polling defaults to 2 seconds (configurable 1–10). Since v0.4, an interval cou
 
 Very short sessions can be missed. Protected executables, out-of-folder children and ambiguous multi-process games can be unsupported or approximate. Configure an exact path where possible. Process disappearance leaves the exit cause unknown. Period charts group by the local calendar date of the session start and use ISO week years.
 
-First confirmed observation is saved immediately, then writes batch roughly every 15 seconds and at exit. Interruption can lose the latest unsaved batch; recovery labels the record interrupted and stops at the last saved observation. A partial unique index prevents duplicate active records per game. Summaries are retained. At completion, samples older than 30 days are pruned and only the latest 100,000 retained; the ongoing session can temporarily add rows until completion. No remote analytics.
+First confirmed observation is saved immediately, then writes batch roughly every 15 seconds and at exit. Interruption can lose the latest unsaved batch. Recovery stops at the last saved observation and labels the record interrupted. Select Play again to replace an earlier attempt that is still waiting after handoff. A confirmed session keeps its reservation. Stats shows the reason in the details of the replaced attempt or a tracker error. Summaries are retained. At completion, samples older than 30 days are pruned and only the latest 100,000 retained. The ongoing session can temporarily add rows until completion.
 
 ## Telemetry
 
