@@ -25,6 +25,10 @@ pub struct SessionJob {
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
     pub id: String,
+    pub device_id: String,
+    pub tz_offset_minutes: i32,
+    pub updated_at: Option<f64>,
+    pub synced_at: Option<f64>,
     pub game_id: String,
     pub game_name: String,
     pub platform: String,

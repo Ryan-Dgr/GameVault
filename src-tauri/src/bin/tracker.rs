@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[path = "../database.rs"]
 pub mod database;
+#[path = "../device.rs"]
+pub mod device;
 #[path = "../gpu.rs"]
 pub mod gpu;
 #[path = "../session.rs"]

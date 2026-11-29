@@ -332,6 +332,11 @@ pub async fn get_statistics(app: tauri::AppHandle) -> Result<crate::session::Sta
     .await
     .map_err(|e| e.to_string())?
 }
+
+#[tauri::command(async)]
+pub fn get_device_id(app: tauri::AppHandle) -> Result<String, String> {
+    crate::device::load_or_create(&app_file(&app, "")?)
+}
 fn revisions(state: &LibraryLock) -> Result<std::collections::BTreeMap<String, String>, String> {
     let games: Vec<_> = state
         .1

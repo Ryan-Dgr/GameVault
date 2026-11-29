@@ -1,6 +1,7 @@
 mod artwork;
 mod commands;
 pub mod database;
+pub mod device;
 mod epic;
 pub mod gpu;
 mod launching;
@@ -49,6 +50,7 @@ pub fn run() {
             commands::set_custom_artwork,
             commands::reset_custom_artwork,
             commands::get_statistics,
+            commands::get_device_id,
             commands::get_session_samples,
             commands::get_storage,
             commands::measure_storage,

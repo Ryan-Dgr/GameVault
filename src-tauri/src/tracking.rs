@@ -158,6 +158,7 @@ pub fn run(job_path: &Path) -> Result<(), String> {
         .and_then(Path::parent)
         .ok_or("Invalid tracking directory")?;
     let mut db = database::open(&parent.join("statistics.sqlite3"))?;
+    let device_id = crate::device::load_or_create(parent)?;
     let mut system = System::new();
     refresh(&mut system);
     let helper_pid = std::process::id();
@@ -168,7 +169,7 @@ pub fn run(job_path: &Path) -> Result<(), String> {
     if helper_started == 0 {
         return Err("Could not identify tracker start time".into());
     }
-    database::reserve(&db, &job, helper_pid, helper_started)?;
+    database::reserve(&db, &job, &device_id, helper_pid, helper_started)?;
     let result = track_reserved(job_path, &job, &mut db, &mut system);
     if let Err(error) = result {
         return match database::finish(&db, &job.id, "interrupted", None, None, None) {

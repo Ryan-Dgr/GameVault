@@ -8,7 +8,7 @@
 | `models.rs`, `commands.rs` | Game/preferences DTOs, typed IPC, work scheduling and duplicate launch guard |
 | `launching.rs`, `low_ram.rs` | Supported launches, helper-ready handshake, UI exit after accepted handoff |
 | `persistence.rs` | Original JSON, validation, backups and atomic writes |
-| `session.rs`, `database.rs` | Shared types, SQLite migrations, checkpoints, retention, summaries |
+| `session.rs`, `database.rs`, `device.rs` | Shared types, SQLite migrations and backups, checkpoints, retention, summaries, local device ID |
 | `tracking.rs`, `bin/tracker.rs` | Standalone bounded process observation; no Tauri runtime or WebView |
 | `telemetry.rs`, `gpu.rs` | Optional sysinfo CPU/RAM; Windows PDH GPU counters |
 | `storage.rs` | Cancellable directory measurement and SQLite cache, skips reparse points |
