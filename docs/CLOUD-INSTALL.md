@@ -1,6 +1,8 @@
-# GameVault Cloud phase 1
+# Install GameVault Cloud
 
 GameVault on the ThinkPad connects to your Ubuntu server over Tailscale HTTPS. Ubuntu sends Wake-on-LAN on the physical LAN and checks the gaming PC's Sunshine port over Tailscale. A small Windows startup task makes outbound HTTPS requests to pick up shutdown commands. You still use the existing Moonlight client to pair and stream directly from Sunshine.
+
+If Phase 1 is already running, follow the [upgrade and rollback procedure](CLOUD-UPGRADE.md). For a new installation, complete the steps below, then follow the publisher setup in that guide to enable the dashboard library.
 
 ## 1. Prepare Ubuntu
 
@@ -24,7 +26,8 @@ Use the checkout containing this change on your HP OMEN. These steps assume a st
 1. Build the image on the same Ubuntu Docker Engine that Portainer manages.
 
    ```sh
-   sudo docker build --pull -t gamevault-cloud:phase1 ./cloud
+   sudo install -d -o 10001 -g 10001 -m 0700 /var/lib/gamevault
+   sudo docker build --pull -t gamevault-cloud:phase3 ./cloud
    ```
 
 2. In Portainer, open the Ubuntu Docker Standalone environment. Choose **Stacks → Add stack → Web editor**, name it `gamevault-cloud`, paste [cloud/compose.yaml](../cloud/compose.yaml), and select **Deploy the stack**. The stack references the local image. [Portainer stack documentation](https://docs.portainer.io/user/docker/stacks/add)
@@ -87,5 +90,7 @@ Start-ScheduledTask -TaskName 'GameVault Cloud Agent'
 3. Save any open work and end the stream before selecting **Shut down PC** and confirming. The server queues a request for up to 20 seconds for the current Windows worker. The worker may receive it once and asks Windows to shut down without forcing applications to close. Open apps can block shutdown. Refresh after about 30 seconds to check reachability. A missing heartbeat and failed Sunshine probe can also be caused by sleep or loss of connectivity.
 4. With the PC powered off, choose **Wake PC**. A successful response confirms Ubuntu sent the packet. Wait for Windows and Sunshine to start, then refresh. Verify the expected behavior both at sign-in and after signing in.
 5. Open Moonlight and select your existing paired PC. If needed, use the **Moonlight host** IP displayed by GameVault to add the PC manually. Test a stream from outside your home LAN while on the tailnet.
+
+6. Open the same Tailscale HTTPS URL in your browser and sign in with the operator token. The dashboard keeps the token in memory for the tab.
 
 To rotate a token, update the protected Ubuntu config and restart the Portainer container. If you rotate the agent token, update the protected Windows config and restart the task too. To disable Cloud, stop the Portainer stack and run `Stop-ScheduledTask -TaskName 'GameVault Cloud Agent'` followed by `Disable-ScheduledTask -TaskName 'GameVault Cloud Agent'` on Windows. Remove the example Serve mapping with `sudo tailscale serve --https=8443 off` if you installed it on that port.

@@ -17,11 +17,25 @@ Power requests require a UUID v4 `Idempotency-Key`. Accepted or attempted dispat
 
 Errors use `{"error":"<code>"}` and an HTTP status. Common statuses are 400 for invalid requests, 401 for invalid credentials, 403 for credential role mismatch, 409 for action conflicts or incompatible PC state, 429 for cooldown and 503 for UDP dispatch failure.
 
-## Library synchronization foundation
+## Library synchronization
 
-The future library contract is a versioned, one-way catalog from the gaming PC. Its source is the existing GameVault `Game` model. Each entry contains only `gameId`, `name` and `platform`. The snapshot envelope carries `schemaVersion`, `deviceId` and a per-device monotonic `revision`. Use the existing persisted device UUID and exact stored game IDs. Scope all entries to the publishing device, especially manual games. Device IDs identify installations. A future authenticated publisher must be explicitly enrolled for its device.
+The one-way catalog uses the existing Steam, Epic and manual detection paths. The optional server `library` configuration enrolls the gaming user's existing device UUID and a separate publisher bearer credential. Phase 1 credentials and routes use the same contract. All routes use the same Tailscale HTTPS origin.
 
-Treat a snapshot as a complete replacement of that device's remote catalog, leaving the desktop library, preferences and session history in place. Repeating the same revision and content is idempotent. Conflicting content for the same revision and older revisions receive 409. Within a compatible version, receivers ignore unknown optional fields. A future launch action should accept a published device and game ID, then resolve and validate the current saved game through the Windows launch path. Executable paths, commands, artwork files and session records are outside the catalog. Phase 1 defines the catalog contract. The versioned status API supplies the Moonlight host address for pairing and stream selection in Moonlight.
+| Route | Credential | Purpose |
+| --- | --- | --- |
+| `GET /v1/library` | Operator | Read persisted `schemaVersion`, `deviceId`, `revision`, `updatedAt` and `games`. |
+| `GET /v1/agent/library` | Publisher | Read the current `revision`. Zero means the device has yet to publish. |
+| `PUT /v1/agent/library` | Publisher | Submit an `application/json` snapshot with a fixed Content-Length. On success, get `revision` and `missingCovers`. |
+| `PUT /v1/agent/library/covers/<sha256>` | Publisher | Upload a referenced baseline JPEG as `image/jpeg` with a fixed Content-Length. |
+| `GET /v1/library/covers/<sha256>` | Operator | Download a stored cover. |
+
+A snapshot specifies `schemaVersion: 1`, the enrolled `deviceId`, the current `revision + 1`, `completePlatforms`, and an array of entries. Each entry carries its exact stored `gameId`, `name`, `platform` (`steam`, `epic` or `manual`), `installed` boolean and `cover` (a lowercase SHA-256 digest or null). Unknown fields are ignored. Requests are capped at 1.5 MB for metadata and 96 KiB per JPEG. The catalog holds up to 1,000 entries.
+
+An unchanged snapshot or identical retry returns the existing revision and any covers still needed. Older, skipped or conflicting revisions receive 409. The next scheduled pass checks the latest server revision and converges after an interrupted upload or server rollback. The operator catalog uses null for covers whose bytes have yet to arrive. Catalog changes and cover pruning are committed together, and each validated cover is committed separately. The result stays available from SQLite across server restarts and PC outages.
+
+Games missing from a complete platform scan become uninstalled. Absences in an incomplete scan preserve last-known entries while still accepting positively detected games. Older uninstalled entries may be discarded to make room. A manual game's installation status reflects its saved executable. The catalog is scoped by device, and cloud synchronization leaves the original desktop catalog and session history in place.
+
+For future launching, use the enrolled `deviceId` and stored `gameId` to look up a game, then resolve and validate the current saved target on Windows. The catalog carries no local executable paths, launch arguments, or arbitrary remote addresses.
 
 ## Future session ingestion
 

@@ -20,7 +20,7 @@ jobs:
       - name: Build and boot the Cloud stack on Linux
         run: |
           node --input-type=module > "$RUNNER_TEMP/cloud.json" <<'NODE'
-          import { randomBytes } from 'node:crypto';
+          import { randomBytes, randomUUID } from 'node:crypto';
           import { networkInterfaces } from 'node:os';
           const { address, netmask } = Object.values(networkInterfaces()).flat()
             .find(({ family, internal }) => family === 'IPv4' && !internal);
@@ -30,17 +30,48 @@ jobs:
             operatorToken: randomBytes(32).toString('hex'),
             agentToken: randomBytes(32).toString('hex'),
             deviceName: 'Disposable CI PC', sunshineHost: '100.64.0.12',
-            wake: { source: address, broadcast, mac: '02:00:00:00:00:01' }
+            wake: { source: address, broadcast, mac: '02:00:00:00:00:01' },
+            library: { deviceId: randomUUID(), publisherToken: randomBytes(32).toString('hex') }
           }));
           NODE
           sudo install -d -o root -g 10001 -m 0750 /etc/gamevault
+          sudo install -d -o 10001 -g 10001 -m 0700 /var/lib/gamevault
           sudo install -o root -g 10001 -m 0440 "$RUNNER_TEMP/cloud.json" /etc/gamevault/cloud.json
-          docker build -t gamevault-cloud:phase1 ./cloud
+          docker build -t gamevault-cloud:phase3 ./cloud
           docker compose -f cloud/compose.yaml up -d
           http_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --max-time 2 --retry 8 --retry-connrefused http://127.0.0.1:8787/v1/status)
           test "$http_status" = 401
+          curl --silent --show-error --fail --max-time 2 http://127.0.0.1:8787/ | grep -q 'Sign in to GameVault Cloud'
           test "$(ss -H -ltn 'sport = :8787' | awk '{ print $4 }')" = 127.0.0.1:8787
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const { library } = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/cloud.json'));
+          const result = await fetch('http://127.0.0.1:8787/v1/agent/library', {
+            method: 'PUT',
+            headers: { Authorization: 'Bearer ' + library.publisherToken, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ schemaVersion: 1, deviceId: library.deviceId, revision: 1,
+              completePlatforms: ['steam'], games: [
+                { gameId: 'steam:42', name: 'Fixture game', platform: 'steam', installed: true, cover: null }
+              ] }),
+          });
+          assert.equal(result.status, 200);
+          NODE
+          docker compose -f cloud/compose.yaml restart
+          curl --silent --output /dev/null --max-time 2 --retry 8 --retry-connrefused http://127.0.0.1:8787/
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const { operatorToken } = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/cloud.json'));
+          const result = await fetch('http://127.0.0.1:8787/v1/library', {
+            headers: { Authorization: 'Bearer ' + operatorToken },
+          });
+          assert.equal(result.status, 200);
+          const catalog = await result.json();
+          assert.equal(catalog.revision, 1);
+          assert.equal(catalog.games[0].name, 'Fixture game');
+          NODE
       - name: Stop the disposable stack
         if: always()
         run: |
@@ -60,18 +91,21 @@ jobs:
       - run: rustup component add rustfmt clippy
       - run: npm ci
       - run: npm test
-      - run: node --test cloud/server.test.mjs
-      - name: Parse the Windows Cloud agent
+      - run: node --test cloud/server.test.mjs cloud/library.test.mjs
+      - name: Parse the Windows Cloud tasks
         shell: powershell
         run: |
-          $parseErrors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path 'cloud/windows/agent.ps1').Path, [ref]$null, [ref]$parseErrors)
-          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          foreach ($file in 'cloud/windows/agent.ps1', 'cloud/windows/publisher.ps1') {
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $file).Path, [ref]$null, [ref]$parseErrors)
+            if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          }
       - run: npx tsc --noEmit
       - run: npm run build
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - name: Build the tracker sidecar
         run: node scripts/build-tracker.mjs
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features cloud-publisher -- -D warnings
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features cloud-publisher --bin cloud-publisher
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib

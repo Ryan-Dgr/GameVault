@@ -1,8 +1,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { probeSunshine, wakePC } from './network.mjs';
+import { coverLimit, coverPattern, openLibrary, snapshotLimit } from './library.mjs';
 
 const heartbeatFreshMs = 30_000;
 const actionCooldownMs = 30_000;
@@ -10,19 +12,40 @@ const shutdownExpiresMs = 20_000;
 const replayMs = 120_000;
 const actionID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const digest = value => createHash('sha256').update(value).digest();
+const files = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/dashboard.css', ['dashboard.css', 'text/css; charset=utf-8']],
+  ['/dashboard.mjs', ['dashboard.mjs', 'text/javascript; charset=utf-8']],
+]);
 const routes = new Map([
   ['/v1/status', ['operator', 'GET']],
   ['/v1/power/wake', ['operator', 'POST']],
   ['/v1/power/shutdown', ['operator', 'POST']],
   ['/v1/agent/heartbeat', ['agent', 'POST']],
+  ['/v1/library', ['operator', 'GET']],
+  ['/v1/agent/library', ['publisher', 'GET, PUT']],
 ]);
 
 export function cloudServer(config, {
   now = () => performance.now(), wake = () => wakePC(config.wake),
   probe = () => probeSunshine(config.sunshineHost, config.sunshinePort),
+  libraryPath = '/var/lib/gamevault/library.sqlite',
+  reportLibraryError = () => console.error('GameVault Cloud library storage is unavailable. Check the catalog mount and enrollment.'),
 } = {}) {
   const operator = digest(config.operatorToken);
   const agent = digest(config.agentToken);
+  const publisher = config.library && digest(config.library.publisherToken);
+  const assets = new Map([...files].map(([route, [name, type]]) =>
+    [route, [readFileSync(new URL(`./web/${name}`, import.meta.url)), type]]));
+  let library;
+  if (config.library) {
+    try {
+      library = openLibrary(libraryPath, config.library.deviceId);
+    } catch {
+      reportLibraryError();
+    }
+  }
+  let readingBodies = 0;
   let heartbeat = -Infinity;
   let agentRun;
   let shutdownUntil = -Infinity;
@@ -78,28 +101,84 @@ export function cloudServer(config, {
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       });
-      response.end(JSON.stringify(body));
+      response.end(Buffer.isBuffer(body) ? body : JSON.stringify(body));
     };
 
+    const rejectBody = (status, error) => {
+      response.setHeader('Connection', 'close');
+      return send(status, { error });
+    };
     try {
-      if (request.headers['transfer-encoding'] ||
-          (request.headers['content-length'] !== undefined && request.headers['content-length'] !== '0')) {
-        response.setHeader('Connection', 'close');
-        return send(400, { error: 'unexpectedBody' });
+      response.setHeader('X-Frame-Options', 'DENY');
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+      const libraryPrefix = '/v1/library/covers/';
+      const publisherPrefix = '/v1/agent/library/covers/';
+      const operatorHash = request.url.startsWith(libraryPrefix) && request.url.slice(libraryPrefix.length);
+      const publisherHash = request.url.startsWith(publisherPrefix) && request.url.slice(publisherPrefix.length);
+      const cover = coverPattern.test(operatorHash) || coverPattern.test(publisherHash);
+      const snapshot = request.method === 'PUT' && request.url === '/v1/agent/library';
+      const coverUpload = request.method === 'PUT' && coverPattern.test(publisherHash);
+      if (request.headers['transfer-encoding'] || (!snapshot && !coverUpload &&
+          (request.headers['content-length'] !== undefined && request.headers['content-length'] !== '0'))) {
+        return rejectBody(400, 'unexpectedBody');
+      }
+      const file = assets.get(request.url);
+      if (file && (request.method === 'GET' || request.method === 'HEAD')) {
+        const [data, type] = file;
+        response.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length,
+          'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+        return response.end(request.method === 'HEAD' ? undefined : data);
       }
       const match = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.authorization ?? '');
-      if (!match) return send(401, { error: 'unauthorized' });
+      if (!match) return rejectBody(401, 'unauthorized');
       const given = digest(match[1]);
       const isOperator = timingSafeEqual(given, operator);
       const isAgent = timingSafeEqual(given, agent);
-      if (!isOperator && !isAgent) return send(401, { error: 'unauthorized' });
-      const route = routes.get(request.url);
+      const isPublisher = publisher && timingSafeEqual(given, publisher);
+      if (!isOperator && !isAgent && !isPublisher) return rejectBody(401, 'unauthorized');
+      const route = cover ? (operatorHash ? ['operator', 'GET'] : ['publisher', 'PUT']) : routes.get(request.url);
       if (!route) return send(404, { error: 'notFound' });
-      const [role, method] = route;
-      if (role === 'operator' ? !isOperator : !isAgent) return send(403, { error: 'forbidden' });
-      if (request.method !== method) {
-        response.setHeader('Allow', method);
+      const [role, methods] = route;
+      if (!(role === 'operator' ? isOperator : role === 'agent' ? isAgent : isPublisher)) {
+        return rejectBody(403, 'forbidden');
+      }
+      if (!methods.split(', ').includes(request.method)) {
+        response.setHeader('Allow', methods);
         return send(405, { error: 'methodNotAllowed' });
+      }
+      if (cover || request.url === '/v1/library' || request.url === '/v1/agent/library') {
+        if (!config.library) return rejectBody(404, 'libraryDisabled');
+        if (!library) return rejectBody(503, 'libraryUnavailable');
+        if (snapshot || coverUpload) {
+          const expected = snapshot ? 'application/json' : 'image/jpeg';
+          const limit = snapshot ? snapshotLimit : coverLimit;
+          const length = Number(request.headers['content-length']);
+          if (request.headers['content-type'] !== expected) return rejectBody(415, 'invalidContentType');
+          if (!Number.isSafeInteger(length) || length < 1) return rejectBody(400, 'invalidLength');
+          if (length > limit) return rejectBody(413, 'bodyTooLarge');
+          if (readingBodies >= 4) return rejectBody(503, 'serverBusy');
+          let payload;
+          readingBodies++;
+          try {
+            payload = await readBody(request, length);
+            if (snapshot) payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload));
+          } catch {
+            return rejectBody(400, 'invalidBody');
+          } finally {
+            readingBodies--;
+          }
+          const [status, body] = snapshot ? library.publish(payload) : library.upload(publisherHash, payload);
+          return send(status, body);
+        }
+        if (operatorHash) {
+          const image = library.cover(operatorHash);
+          if (!image) return send(404, { error: 'unknownCover' });
+          response.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': image.length,
+            'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+          return response.end(image);
+        }
+        return send(200, role === 'publisher' ? library.revision() : library.read());
       }
       if (request.url === '/v1/agent/heartbeat') {
         const run = request.headers['gamevault-agent-run'];
@@ -134,7 +213,25 @@ export function cloudServer(config, {
   server.maxConnections = 32;
   server.maxRequestsPerSocket = 16;
   server.setTimeout(8000, socket => socket.destroy());
+  if (library) server.on('close', () => library.close());
   return server;
+}
+
+async function readBody(request, length) {
+  const timer = setTimeout(() => request.destroy(), 7000);
+  try {
+    const bytes = Buffer.alloc(length);
+    let offset = 0;
+    for await (const chunk of request) {
+      if (offset + chunk.length > length) throw new Error('Oversized body.');
+      chunk.copy(bytes, offset);
+      offset += chunk.length;
+    }
+    if (offset !== length) throw new Error('Incomplete body.');
+    return bytes;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

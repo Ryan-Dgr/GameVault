@@ -1,5 +1,7 @@
 mod artwork;
 mod cloud;
+#[cfg(any(feature = "cloud-publisher", test))]
+pub mod cloud_library;
 mod commands;
 pub mod database;
 pub mod device;

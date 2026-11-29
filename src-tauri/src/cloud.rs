@@ -53,7 +53,7 @@ struct ErrorReply {
     error: String,
 }
 
-fn origin(value: &str) -> Result<Url, String> {
+pub(crate) fn origin(value: &str) -> Result<Url, String> {
     let value = value.trim();
     let authority = value.strip_prefix("https://").ok_or(INVALID_ORIGIN)?;
     let authority = authority.strip_suffix('/').unwrap_or(authority);

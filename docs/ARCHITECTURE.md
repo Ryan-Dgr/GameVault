@@ -27,7 +27,11 @@ The frontend has no general filesystem, shell or opener permission. The executab
 
 Cloud settings call `src-tauri/src/cloud.rs` through fixed Tauri commands. The Rust client sends authenticated requests to the configured Tailscale Serve origin. The desktop saves that origin separately from local preferences. It fetches Cloud status on connect or refresh and keeps the operator token in memory for the current app session.
 
-`cloud/server.mjs` owns the versioned HTTP API and transient power state. `cloud/config.mjs` validates the single configured host and network destinations. `cloud/network.mjs` sends a UDP magic packet from Ubuntu's physical LAN interface and probes the Windows Sunshine port over Tailscale. The backend has no database. The Windows startup task in `cloud/windows/agent.ps1` connects outbound with its own credential. It can receive one fixed shutdown action bound to the current worker instance. Sunshine and Moonlight handle streaming directly. See the [installation guide](CLOUD-INSTALL.md) and [Cloud contract](CLOUD-CONTRACT.md).
+`cloud/server.mjs` owns the versioned HTTP API and transient power state. `cloud/config.mjs` validates the configured host, network destinations, and publisher enrollment. `cloud/network.mjs` sends a UDP magic packet from Ubuntu's physical LAN interface and probes the Windows Sunshine port over Tailscale. Sunshine and Moonlight handle streaming directly.
+
+`cloud/windows/agent.ps1` connects outbound from the Windows SYSTEM startup task and can receive one fixed shutdown action bound to the current worker. A separate scheduled task under the gaming user's account runs `cloud-publisher.exe` at sign-in and periodically. It reuses desktop game detection and artwork normalization without starting a WebView. It publishes a metadata allowlist and bounded cover thumbnails using its own credential. `cloud/library.mjs` stores the device's last-known catalog and content-addressed covers in a dedicated SQLite mount.
+
+The browser dashboard in `cloud/web` is served by the same loopback server behind private Tailscale Serve. It holds the operator credential in memory and uses the shared status and power API. See the [installation guide](CLOUD-INSTALL.md), [upgrade procedure](CLOUD-UPGRADE.md), and [Cloud contract](CLOUD-CONTRACT.md).
 
 ## Five Rust concepts compared with TypeScript
 

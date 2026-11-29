@@ -184,7 +184,7 @@ enum FetchError {
     Network,
 }
 
-fn cache_path(directory: &Path, id: &str, kind: &str) -> PathBuf {
+pub(crate) fn cache_path(directory: &Path, id: &str, kind: &str) -> PathBuf {
     directory.join(format!("{:x}-{kind}.jpg", Sha256::digest(id.as_bytes())))
 }
 fn valid_cached(path: &Path) -> bool {
@@ -203,12 +203,25 @@ fn cover_fallback(directory: &Path, game: &Game, kind: ArtworkKind) -> Option<Ar
     (matches!(kind, ArtworkKind::Hero) && valid_cached(&path))
         .then(|| ArtworkResult::file(&path, "steam"))
 }
-fn recent_failure(path: &Path) -> bool {
+pub(crate) fn recent_failure(path: &Path) -> bool {
     fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|time| SystemTime::now().duration_since(time).ok())
         .is_some_and(|age| age < Duration::from_secs(3600))
+}
+
+#[cfg(any(feature = "cloud-publisher", test))]
+pub(crate) fn cloud_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+    let image = decode_image(bytes, false)
+        .ok()?
+        .thumbnail(300, 450)
+        .to_rgb8();
+    let mut output = Vec::new();
+    JpegEncoder::new_with_quality(&mut output, 75)
+        .encode_image(&image)
+        .ok()?;
+    Some(output)
 }
 fn steam_urls(app_id: u32, kind: ArtworkKind) -> Result<Vec<Url>, String> {
     if app_id == 0 {
@@ -306,7 +319,7 @@ fn decode_image(bytes: &[u8], local_bmp: bool) -> Result<image::DynamicImage, Fe
     reader.limits(limits);
     reader.decode().map_err(|_| FetchError::Unavailable)
 }
-fn local_epic_artwork(game: &Game) -> Option<PathBuf> {
+pub(crate) fn local_epic_artwork(game: &Game) -> Option<PathBuf> {
     // Use an identity-specific, actually installed game asset; never scan browser/auth caches
     // or guess a cover from a display title. No engine-default splash is used.
     let Game::Epic {

@@ -1,6 +1,6 @@
 services:
   gamevault-cloud:
-    image: gamevault-cloud:phase1
+    image: gamevault-cloud:phase3
     pull_policy: never
     network_mode: host
     user: "10001:10001"
@@ -18,5 +18,10 @@ services:
         source: /etc/gamevault/cloud.json
         target: /etc/gamevault/cloud.json
         read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/gamevault
+        target: /var/lib/gamevault
         bind:
           create_host_path: false

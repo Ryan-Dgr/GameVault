@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101014">
+  <title>GameVault Cloud</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script type="module" src="/dashboard.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand"><span class="mark" aria-hidden="true">✦</span> GameVault <span>Cloud</span></div>
+      <nav id="navigation" aria-label="Dashboard" hidden>
+        <a href="#gaming-pc">Gaming PC</a>
+        <a href="#library">Library</a>
+      </nav>
+      <button class="quiet sign-out" id="sign-out" type="button" hidden>Sign out</button>
+    </aside>
+    <main id="main">
+      <section class="sign-in panel" id="login">
+        <h1>Sign in to GameVault Cloud</h1>
+        <p>Use the operator token from your private GameVault Cloud server.</p>
+        <form id="login-form" autocomplete="off">
+          <label for="token">Operator token</label>
+          <input id="token" type="password" required minlength="64" maxlength="64"
+            pattern="[a-f0-9]{64}" spellcheck="false" autocapitalize="none" autocomplete="off">
+          <button class="primary" type="submit">Sign in</button>
+        </form>
+        <p class="error" id="login-error" role="alert"></p>
+      </section>
+
+      <div id="dashboard" hidden>
+        <section id="gaming-pc" aria-labelledby="device-name">
+          <header class="heading">
+            <h1 id="device-name">Gaming PC</h1>
+            <button id="refresh" type="button">Refresh</button>
+          </header>
+          <div class="panel machine">
+            <dl class="status-grid">
+              <div><dt>Gaming PC</dt><dd id="pc-state">Checking…</dd></div>
+              <div><dt>Windows agent</dt><dd id="agent-state">Checking…</dd></div>
+              <div><dt>Sunshine</dt><dd id="sunshine-state">Checking…</dd></div>
+            </dl>
+            <div class="machine-footer">
+              <div class="host"><span>Moonlight host</span> <code id="moonlight-host">—</code></div>
+              <div class="actions">
+                <button class="primary" id="wake" type="button" disabled>Wake PC</button>
+                <button class="danger" id="shutdown" type="button" disabled>Shut down PC</button>
+              </div>
+            </div>
+          </div>
+          <p id="status-message" class="message" role="status"></p>
+          <p id="power-message" class="message" role="status"></p>
+        </section>
+
+        <section id="library" aria-labelledby="library-heading">
+          <header class="heading library-heading">
+            <div><h2 id="library-heading">Game library</h2><p id="synced" class="muted"></p></div>
+            <div class="filters">
+              <input type="search" id="search" placeholder="Search games" aria-label="Search games">
+              <select id="platform" aria-label="Platform">
+                <option value="">All platforms</option>
+                <option value="steam">Steam</option>
+                <option value="epic">Epic</option>
+                <option value="manual">Manual</option>
+              </select>
+              <select id="sort" aria-label="Sort games">
+                <option value="nameAsc">Name A–Z</option>
+                <option value="nameDesc">Name Z–A</option>
+                <option value="platform">Platform</option>
+                <option value="installed">Installed first</option>
+              </select>
+            </div>
+          </header>
+          <p id="library-message" class="message" role="status"></p>
+          <p id="library-count" class="muted count" role="status"></p>
+          <div id="game-grid" class="game-grid"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="game-detail" aria-labelledby="detail-title">
+    <div class="dialog-heading"><h2 id="detail-title"></h2><button id="close-detail" type="button">Close</button></div>
+    <div id="detail-body" class="detail-body"></div>
+  </dialog>
+  <dialog id="shutdown-confirm" aria-labelledby="shutdown-title">
+    <h2 id="shutdown-title">Shut down the gaming PC?</h2>
+    <p>Save open work and end any Moonlight stream before continuing.</p>
+    <div class="actions">
+      <button id="cancel-shutdown" type="button" autofocus>Cancel</button>
+      <button class="danger" id="confirm-shutdown" type="button">Shut down PC</button>
+    </div>
+  </dialog>
+</body>
+</html>

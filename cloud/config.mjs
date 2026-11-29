@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { deviceIdPattern } from './library.mjs';
 
 const tokenPattern = /^[a-f0-9]{64}$/;
 const ipNumber = ip => ip.split('.').reduce((value, octet) => (value << 8) | Number(octet), 0);
@@ -20,7 +21,7 @@ export function validateConfig(config, interfaces) {
     if (!ok) throw new Error(`Invalid Cloud configuration field: ${field}.`);
   };
   check(config && typeof config === 'object', 'config');
-  const { operatorToken, agentToken, deviceName, sunshineHost, sunshinePort = 47989, wake } = config;
+  const { operatorToken, agentToken, deviceName, sunshineHost, sunshinePort = 47989, wake, library } = config;
   check(typeof operatorToken === 'string' && tokenPattern.test(operatorToken), 'operatorToken');
   check(typeof agentToken === 'string' && tokenPattern.test(agentToken) && agentToken !== operatorToken, 'agentToken');
   check(typeof deviceName === 'string' && deviceName === deviceName.trim() &&
@@ -39,5 +40,12 @@ export function validateConfig(config, interfaces) {
   check(lan, 'wake.source (assign this address to the Ubuntu LAN interface)');
   const mask = ipNumber(lan.netmask);
   check((~mask >>> 0) >= 3 && (ipNumber(source) | ~mask) === ipNumber(broadcast), 'wake.broadcast (directed LAN broadcast)');
-  return { operatorToken, agentToken, deviceName, sunshineHost, sunshinePort, wake: { source, broadcast, mac } };
+  const validated = { operatorToken, agentToken, deviceName, sunshineHost, sunshinePort, wake: { source, broadcast, mac } };
+  if (library !== undefined) {
+    check(library && typeof library.deviceId === 'string' && deviceIdPattern.test(library.deviceId), 'library.deviceId');
+    check(typeof library.publisherToken === 'string' && tokenPattern.test(library.publisherToken) &&
+      library.publisherToken !== operatorToken && library.publisherToken !== agentToken, 'library.publisherToken');
+    validated.library = { deviceId: library.deviceId, publisherToken: library.publisherToken };
+  }
+  return validated;
 }

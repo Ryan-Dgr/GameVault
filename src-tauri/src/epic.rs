@@ -192,6 +192,7 @@ pub fn launcher_installed() -> bool {
 pub struct EpicScan {
     pub games: Vec<Game>,
     pub warnings: Vec<String>,
+    pub incomplete: bool,
 }
 pub fn scan(directory: &Path) -> EpicScan {
     let mut result = EpicScan::default();
@@ -199,6 +200,7 @@ pub fn scan(directory: &Path) -> EpicScan {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return result,
         Err(e) => {
+            result.incomplete = true;
             result.warnings.push(format!("Epic manifests: {e}"));
             return result;
         }
@@ -207,7 +209,10 @@ pub fn scan(directory: &Path) -> EpicScan {
     for entry in entries {
         match entry {
             Ok(entry) => paths.push(entry.path()),
-            Err(e) => result.warnings.push(format!("Epic manifest entry: {e}")),
+            Err(e) => {
+                result.incomplete = true;
+                result.warnings.push(format!("Epic manifest entry: {e}"));
+            }
         }
     }
     paths.sort();
@@ -228,6 +233,9 @@ pub fn scan(directory: &Path) -> EpicScan {
                     continue;
                 };
                 if !Path::new(install_path).is_dir() {
+                    let path = Path::new(install_path);
+                    result.incomplete |= path.try_exists().is_err()
+                        || path.ancestors().last().is_some_and(|root| !root.is_dir());
                     result.warnings.push(format!(
                         "{}: Epic install directory is missing",
                         game.name()
@@ -239,10 +247,13 @@ pub fn scan(directory: &Path) -> EpicScan {
                 }
             }
             Ok(None) => {}
-            Err(e) => result.warnings.push(format!(
-                "Epic {}: {e}",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            )),
+            Err(e) => {
+                result.incomplete = true;
+                result.warnings.push(format!(
+                    "Epic {}: {e}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
         }
     }
     result

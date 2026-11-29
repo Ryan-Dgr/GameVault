@@ -121,6 +121,10 @@ fn installation_paths() -> Vec<PathBuf> {
 }
 
 pub fn scan() -> Library {
+    scan_with_status().0
+}
+
+pub(crate) fn scan_with_status() -> (Library, bool) {
     scan_roots(installation_paths())
 }
 
@@ -131,21 +135,32 @@ pub fn launch_url(game: &Game) -> Result<String, String> {
     }
 }
 
-fn scan_roots(paths: Vec<PathBuf>) -> Library {
+fn scan_roots(paths: Vec<PathBuf>) -> (Library, bool) {
     let mut result = Library::default();
+    let mut complete = true;
     let mut roots = HashSet::new();
     for path in paths {
-        if path.join("steam.exe").is_file()
-            && let Ok(path) = path.canonicalize()
-        {
-            roots.insert(path);
+        match path.join("steam.exe").try_exists() {
+            Ok(true) if path.join("steam.exe").is_file() => match path.canonicalize() {
+                Ok(path) => {
+                    roots.insert(path);
+                }
+                Err(_) => complete = false,
+            },
+            Ok(_) => {
+                if path.is_absolute() && path.ancestors().last().is_some_and(|root| !root.is_dir())
+                {
+                    complete = false;
+                }
+            }
+            Err(_) => complete = false,
         }
     }
     result.steam_found = !roots.is_empty();
     let mut libraries = roots.clone();
     for root in roots {
         let file = root.join("steamapps/libraryfolders.vdf");
-        if !file.exists() {
+        if matches!(file.try_exists(), Ok(false)) {
             continue;
         }
         match fs::read_to_string(&file)
@@ -167,6 +182,7 @@ fn scan_roots(paths: Vec<PathBuf>) -> Library {
             Err(e) => result.warnings.push(format!("{}: {e}", file.display())),
         }
     }
+    complete &= result.warnings.is_empty();
     let mut libraries: Vec<_> = libraries.into_iter().collect();
     libraries.sort();
     let mut ids = HashSet::new();
@@ -178,6 +194,7 @@ fn scan_roots(paths: Vec<PathBuf>) -> Library {
         let entries = match fs::read_dir(&steamapps) {
             Ok(e) => e,
             Err(e) => {
+                complete = false;
                 result
                     .warnings
                     .push(format!("{}: {e}", steamapps.display()));
@@ -188,6 +205,7 @@ fn scan_roots(paths: Vec<PathBuf>) -> Library {
             let entry = match entry {
                 Ok(e) => e,
                 Err(e) => {
+                    complete = false;
                     result.warnings.push(e.to_string());
                     continue;
                 }
@@ -208,6 +226,7 @@ fn scan_roots(paths: Vec<PathBuf>) -> Library {
                     if let Game::Steam { install_path, .. } = &game
                         && !Path::new(install_path).is_dir()
                     {
+                        complete &= Path::new(install_path).try_exists().is_ok();
                         result
                             .warnings
                             .push(format!("{}: install directory missing", game.name()));
@@ -218,11 +237,14 @@ fn scan_roots(paths: Vec<PathBuf>) -> Library {
                     }
                 }
                 Ok(None) => {}
-                Err(e) => result.warnings.push(format!("{name}: {e}")),
+                Err(e) => {
+                    complete = false;
+                    result.warnings.push(format!("{name}: {e}"));
+                }
             }
         }
     }
-    result
+    (result, complete)
 }
 #[cfg(test)]
 mod tests {
@@ -310,7 +332,8 @@ mod tests {
         )
         .unwrap();
         fs::write(second.join("steamapps/appmanifest_30.acf"), "invalid {").unwrap();
-        let result = scan_roots(vec![root.clone(), root]);
+        let (result, complete) = scan_roots(vec![root.clone(), root]);
+        assert!(!complete, "a malformed manifest makes this scan incomplete");
         assert!(result.steam_found);
         assert_eq!(result.games.len(), 2);
         assert_eq!(result.library_paths.len(), 2);
@@ -319,7 +342,8 @@ mod tests {
 
     #[test]
     fn missing_steam_is_an_empty_library() {
-        let result = scan_roots(vec![]);
+        let (result, complete) = scan_roots(vec![]);
+        assert!(complete);
         assert!(!result.steam_found);
         assert!(result.games.is_empty());
     }
