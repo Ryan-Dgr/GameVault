@@ -53,6 +53,7 @@ export default function App() {
   const detailOpener = useRef<string>(null);
   const addOpener = useRef<HTMLElement>(null);
   const launchInFlight = useRef(false);
+  const fullscreenInFlight = useRef(false);
   const selected = library?.games.find(game => game.id === selectedId);
   const libraryPage = page === "library" || page === "favorites";
   const games = useMemo(() => filterAndSort(library?.games ?? [], query, preferences, page === "favorites", library?.details, storage.sizes), [library, query, preferences, page, storage.sizes]);
@@ -61,7 +62,7 @@ export default function App() {
   const focusContent = useCallback((selector = ".page-heading h1") => {
     requestAnimationFrame(() => {
       const target = main.current?.querySelector<HTMLElement>(selector) ?? main.current;
-      target?.focus();
+      target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "nearest" });
     });
   }, []);
@@ -76,7 +77,8 @@ export default function App() {
     detailOpener.current = opener;
     setSelectedId(game.id);
     main.current?.scrollTo(0, 0);
-    focusContent(fullscreen && ready && !launching ? ".play-button" : "h1");
+    const padNavigation = document.documentElement.classList.contains("controller-navigation");
+    focusContent((fullscreen || padNavigation) && ready && !launching ? ".play-button" : "h1");
   };
   const closeDetail = useCallback(() => {
     setSelectedId(undefined);
@@ -104,6 +106,8 @@ export default function App() {
     favorites: p.favorites.includes(id) ? p.favorites.filter(value => value !== id) : [...p.favorites, id],
   }));
   const toggleFullscreen = useCallback(async () => {
+    if (fullscreenInFlight.current || launchInFlight.current) return;
+    fullscreenInFlight.current = true;
     try {
       if (!isTauri()) throw new Error("Fullscreen window controls require the desktop app.");
       const window = getCurrentWindow();
@@ -118,6 +122,8 @@ export default function App() {
       }
     } catch (error) {
       setWindowError(errorMessage(error));
+    } finally {
+      fullscreenInFlight.current = false;
     }
   }, [focusContent]);
   const back = useCallback(() => {
@@ -131,7 +137,9 @@ export default function App() {
     const current = navigation.findIndex(([key]) => key === page);
     goTo(navigation[(current + step + navigation.length) % navigation.length][0]);
   }, [page, goTo]);
-  const controllerStatus = useController(preferences.controllerEnabled && ready, fullscreen, back, changeTab);
+  const controllerStatus = useController(preferences.controllerEnabled && ready, back, changeTab, id => {
+    if (ready) favorite(id);
+  });
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -157,7 +165,7 @@ export default function App() {
   }, [back, fullscreen, toggleFullscreen, goTo, libraryPage, page, selectedId]);
 
   const launch = async (game: Game) => {
-    if (launchInFlight.current || removing || !ready) return;
+    if (launchInFlight.current || fullscreenInFlight.current || removing || !ready) return;
     launchInFlight.current = true;
     setLaunching(game.id);
     setLaunchNotice(undefined);
@@ -166,10 +174,14 @@ export default function App() {
       await flush();
       const outcome = await libraryService.launch(game.id);
       closing = outcome.willClose;
+      if (outcome.leftFullscreen) setFullscreen(false);
       setLaunchNotice({ id: game.id, text: outcome.message, error: false });
       if (outcome.tracking && !closing) void refreshStatistics(true);
     } catch (error) {
       setLaunchNotice({ id: game.id, text: errorMessage(error), error: true });
+      if (fullscreen && isTauri()) {
+        await getCurrentWindow().isFullscreen().then(setFullscreen).catch(() => {});
+      }
     } finally {
       if (!closing) {
         launchInFlight.current = false;
@@ -220,7 +232,7 @@ export default function App() {
         }} />
       </section>}
       <main id="content" ref={main} tabIndex={-1}>
-        {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> Controller view <span>Arrow keys / D-pad to move · Enter / A to select · Esc / B to go back · F11 for windowed</span></p>}
+        {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> Controller view <span>D-pad to move · A / Cross to select · X / Square to favorite · B / Circle to go back · F11 for windowed</span></p>}
         {(error || preferenceError || storage.error || windowError) && <div className="message error-message" role="alert">
           <AlertCircle size={18} /><span>{error || preferenceError || storage.error || windowError}</span>
           {error && <button className="text-button" onClick={() => void refresh()}>Retry scan</button>}

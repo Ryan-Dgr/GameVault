@@ -46,7 +46,7 @@ export function LibraryPage({ library, games, recent, loading, query, setQuery, 
         <button className="secondary-button" onClick={event => onAdd(event.currentTarget)}><Plus size={17} /> Add game</button>
       </div>
     </header>
-    {!filtered && hero && <section className="hero library-hero" aria-label="Continue playing">
+    {!filtered && hero && <section className="hero library-hero" aria-label="Continue playing" data-favorite-game={hero.game.id}>
       <Artwork game={hero.game} large />
       <div className="hero-content">
         <p className="hero-caption"><Clock3 size={16} /> Continue playing</p>
@@ -62,7 +62,7 @@ export function LibraryPage({ library, games, recent, loading, query, setQuery, 
     {!filtered && others.length > 0 && <section className="library-section">
       <h2>Recently played</h2>
       <div className="recent-grid">
-        {others.map(({ game, lastPlayed }) => <button key={game.id} className="recent-card" data-game-focus={`recent-${game.id}`} onClick={() => onSelect(game, `recent-${game.id}`)}>
+        {others.map(({ game, lastPlayed }) => <button key={game.id} className="recent-card" data-favorite-game={game.id} data-game-focus={`recent-${game.id}`} onClick={() => onSelect(game, `recent-${game.id}`)}>
           <Artwork game={game} />
           <span><strong>{game.name}</strong><small>{platformName[game.platform]} · {shortDate(lastPlayed)}</small></span>
         </button>)}
@@ -85,7 +85,7 @@ export function LibraryPage({ library, games, recent, loading, query, setQuery, 
         <div className="game-grid">{games.map(game => {
           const favorite = preferences.favorites.includes(game.id);
           const opener = `cover-${game.id}`;
-          return <article key={game.id} className="game-card">
+          return <article key={game.id} className="game-card" data-favorite-game={game.id}>
             <button className="game-select" data-game-focus={opener} onClick={() => onSelect(game, opener)} aria-label={`View ${game.name}`}>
               <Artwork game={game} /><strong title={game.name}>{game.name}</strong><small>{platformName[game.platform]}</small>
             </button>

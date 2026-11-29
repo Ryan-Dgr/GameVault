@@ -1,36 +1,131 @@
 import { useEffect, useRef, useState } from "react";
-import { ControllerInput, navigate } from "../services/controller";
+import { ControllerInput, navigate, startControllerPolling } from "../services/controller";
 
-export function useController(enabled: boolean, fullscreen: boolean, onBack: () => void, onTab: (step: number) => void) {
+export function useController(enabled: boolean, onBack: () => void, onTab: (step: number) => void, onFavorite: (id: string) => void) {
   const [status, setStatus] = useState("Controller navigation is disabled.");
-  const callbacks=useRef({onBack,onTab}); callbacks.current={onBack,onTab};
+  const callbacks = useRef({ onBack, onTab, onFavorite });
+  callbacks.current = { onBack, onTab, onFavorite };
+
   useEffect(() => {
     if (!enabled) { setStatus("Controller navigation is disabled."); return; }
-    if (typeof navigator.getGamepads !== "function") { setStatus("Gamepad API unavailable in this WebView2 runtime. Use keyboard/mouse."); return; }
-    if (!fullscreen) { setStatus("Enter fullscreen and press a controller button to start navigation."); return; }
-    let timer: ReturnType<typeof setTimeout> | undefined; let input = new ControllerInput(); let running = false; let ended = false;
-    const tick = () => {
-      if (ended || document.hidden || !document.hasFocus()) { running = false; return; }
-      let pad: Gamepad | undefined;
-      try { pad = [...navigator.getGamepads()].find((value): value is Gamepad => !!value && value.connected && value.mapping === "standard"); }
-      catch { setStatus("Gamepad API blocked or unavailable. Use keyboard/mouse."); running = false; return; }
-      if (!pad) { setStatus("No standard controller detected. Press a controller button; keyboard/mouse remain available."); running = false; return; }
-      setStatus("Standard controller connected. Navigation is active in fullscreen.");
-      for (const action of input.read(pad, performance.now())) {
-        document.documentElement.classList.add("controller-navigation");
-        if (["up", "down", "left", "right"].includes(action)) navigate(action as "up" | "down" | "left" | "right");
-        else if (action === "select") { if (document.activeElement instanceof HTMLElement && document.activeElement.matches("button,input,select")) document.activeElement.click(); else navigate("down"); }
-        else if (action === "back") callbacks.current.onBack();
-        else if (!document.querySelector("dialog[open]")) callbacks.current.onTab(action === "next" ? 1 : -1);
-      }
-      timer = setTimeout(tick, 50);
+    if (typeof navigator.getGamepads !== "function") {
+      setStatus("Gamepad API unavailable in this WebView2 runtime.");
+      return;
+    }
+
+    const root = document.documentElement;
+    let input = new ControllerInput();
+    let previousPad: string | undefined;
+    let resume = false;
+    let mousePosition: [number, number] | undefined;
+    let reportedStatus = "";
+    const report = (message: string) => {
+      if (message === reportedStatus) return;
+      reportedStatus = message;
+      setStatus(message);
     };
-    const start = () => { if (!running && !document.hidden && document.hasFocus()) { input = new ControllerInput(); running = true; tick(); } };
-    const stop = () => { if (timer) clearTimeout(timer); running = false; };
-    const pointer = () => document.documentElement.classList.remove("controller-navigation");
-    const visibility = () => { if (document.hidden) stop(); else start(); };
-    window.addEventListener("gamepadconnected", start); window.addEventListener("gamepaddisconnected", start); window.addEventListener("focus", start); window.addEventListener("blur", stop); window.addEventListener("pointerdown", pointer); document.addEventListener("visibilitychange", visibility); start();
-    return () => { ended = true; stop(); document.documentElement.classList.remove("controller-navigation"); window.removeEventListener("gamepadconnected", start); window.removeEventListener("gamepaddisconnected", start); window.removeEventListener("focus", start); window.removeEventListener("blur", stop); window.removeEventListener("pointerdown", pointer); document.removeEventListener("visibilitychange", visibility); };
-  }, [enabled, fullscreen]);
+    const switchToPointerOrKeyboard = () => {
+      if (root.classList.contains("controller-navigation")) {
+        root.classList.remove("controller-navigation");
+        input.suppressHeld();
+      }
+    };
+    const pointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return;
+      const position: [number, number] = [event.clientX, event.clientY];
+      if (!mousePosition || position[0] !== mousePosition[0] || position[1] !== mousePosition[1]) {
+        mousePosition = position;
+        switchToPointerOrKeyboard();
+      }
+    };
+    const suspend = (lostForeground = false) => {
+      resume ||= lostForeground || previousPad !== undefined;
+      switchToPointerOrKeyboard();
+    };
+    const polling = startControllerPolling(() => {
+      if (document.hidden || !document.hasFocus()) {
+        suspend();
+        return document.hidden ? undefined : 300;
+      }
+
+      let pad: Gamepad | undefined;
+      try {
+        pad = Array.from(navigator.getGamepads()).find(
+          (candidate): candidate is Gamepad => !!candidate?.connected && candidate.mapping === "standard",
+        );
+      } catch {
+        suspend();
+        report("Controller input is unavailable. Retrying while GameVault is focused.");
+        return 300;
+      }
+      if (!pad) {
+        suspend();
+        report("Press a button on a connected standard controller to begin.");
+        return 300;
+      }
+
+      const identity = `${pad.index}:${pad.id}`;
+      if (identity !== previousPad) {
+        input = new ControllerInput();
+        previousPad = identity;
+      }
+      const actions = input.read(pad, performance.now());
+      report("Standard controller connected. Mouse and keyboard are also available.");
+      if (resume) {
+        input.suppressHeld();
+        resume = false;
+        return 50;
+      }
+      if (actions.length) root.classList.add("controller-navigation");
+      for (const action of actions) {
+        if (action === "up" || action === "down" || action === "left" || action === "right") {
+          navigate(action, true);
+        } else if (action === "select") {
+          const active = document.activeElement;
+          const surface = document.querySelector("dialog[open]") ?? document.querySelector(".app-shell");
+          if (active instanceof HTMLElement && surface?.contains(active)
+            && active.matches("button:enabled, input:enabled:not([type=file]):not([type=hidden]), select:enabled, summary, a[href]")
+            && active.getClientRects().length) active.click();
+          else navigate("down", true);
+        } else if (action === "back") {
+          callbacks.current.onBack();
+        } else if (action === "favorite") {
+          const game = document.activeElement?.closest<HTMLElement>("[data-favorite-game]");
+          if (!document.querySelector("dialog[open]") && game?.dataset.favoriteGame) {
+            callbacks.current.onFavorite(game.dataset.favoriteGame);
+          }
+        } else if (!document.querySelector("dialog[open]")) {
+          callbacks.current.onTab(action === "next" ? 1 : -1);
+        }
+      }
+      return 50;
+    });
+    const blur = () => { suspend(true); polling.wake(); };
+    const visibility = () => {
+      if (document.hidden) suspend(true);
+      polling.wake();
+    };
+    window.addEventListener("focus", polling.wake);
+    window.addEventListener("blur", blur);
+    window.addEventListener("gamepadconnected", polling.wake);
+    window.addEventListener("gamepaddisconnected", polling.wake);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pointermove", pointerMove, { passive: true });
+    window.addEventListener("pointerdown", switchToPointerOrKeyboard, { passive: true });
+    window.addEventListener("keydown", switchToPointerOrKeyboard);
+    return () => {
+      polling.stop();
+      root.classList.remove("controller-navigation");
+      window.removeEventListener("focus", polling.wake);
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("gamepadconnected", polling.wake);
+      window.removeEventListener("gamepaddisconnected", polling.wake);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pointermove", pointerMove);
+      window.removeEventListener("pointerdown", switchToPointerOrKeyboard);
+      window.removeEventListener("keydown", switchToPointerOrKeyboard);
+    };
+  }, [enabled]);
+
   return status;
 }

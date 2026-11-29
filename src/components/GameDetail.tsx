@@ -40,7 +40,7 @@ export function GameDetail({ game, busy, launching, favorite, preferencesReady, 
     catch (error) { setLauncherError(errorMessage(error)); }
     finally { setOpening(false); }
   };
-  return <section className="game-detail" aria-label={`Details for ${game.name}`}>
+  return <section className="game-detail" aria-label={`Details for ${game.name}`} data-favorite-game={game.id}>
     <button className="breadcrumb text-button" onClick={onClose}><ArrowLeft size={17} /> {from}</button>
     <header className="hero detail-hero">
       <Artwork game={game} large />

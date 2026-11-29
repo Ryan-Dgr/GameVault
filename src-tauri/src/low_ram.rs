@@ -9,14 +9,20 @@ use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+use tauri::Manager;
+
+#[derive(Default)]
+pub struct WindowHandoff(AtomicU64);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchOutcome {
     pub will_close: bool,
     pub tracking: bool,
+    pub left_fullscreen: bool,
     pub message: String,
 }
 
@@ -69,6 +75,7 @@ pub fn launch(
         return Ok(LaunchOutcome {
             will_close: true,
             tracking: false,
+            left_fullscreen: false,
             message: "Launch request accepted. Closing GameVault without a tracker.".into(),
         });
     }
@@ -96,21 +103,148 @@ pub fn launch(
         let _ = std::fs::remove_file(&path);
         format!("Could not start tracking helper: {e}")
     })?;
-    let handoff = hand_off(app, game, &path, &mut child);
+    let mut window = None;
+    let keep_open = preferences.launch_mode == LaunchMode::KeepOpen;
+    let generation = app
+        .state::<WindowHandoff>()
+        .0
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
+    let mut requested_at = 0;
+    let handoff = hand_off(app, game, &path, &mut child, || {
+        if keep_open
+            && let Some(main) = app.get_webview_window("main")
+            && main.is_fullscreen().unwrap_or(false)
+            && main.set_fullscreen(false).is_ok()
+        {
+            window = Some(main);
+        }
+        requested_at = crate::session::now() as u64;
+    });
+    let left_fullscreen = window.is_some();
     if handoff.is_err() {
         let _ = std::fs::write(path.with_extension("abort"), b"abort");
+        window = None;
     }
+    let statistics = data.join("statistics.sqlite3");
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        let minimized = window.as_ref().is_some_and(|main| {
+            give_game_foreground(main, &mut child, &job.matcher, requested_at, generation)
+                && main.minimize().is_ok()
+        });
+        #[cfg(not(windows))]
+        let minimized = false;
         let _ = child.wait();
+        if minimized
+            && let Some(main) = window
+            && session_completed(&statistics, &job.id)
+            && main.state::<WindowHandoff>().0.load(Ordering::SeqCst) == generation
+            && main.is_minimized().unwrap_or(false)
+        {
+            restore_window(&main);
+        }
     });
     handoff?;
     Ok(LaunchOutcome {
         will_close: preferences.launch_mode == LaunchMode::Tracking,
         tracking: true,
+        left_fullscreen,
         message:
             "Launch request accepted. The session tracker will wait for a matching game process."
                 .into(),
     })
+}
+
+#[cfg(windows)]
+fn give_game_foreground(
+    main: &tauri::WebviewWindow,
+    tracker: &mut Child,
+    matcher: &ProcessMatch,
+    requested_at: u64,
+    generation: u64,
+) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    use windows_sys::{
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            UI::WindowsAndMessaging::{
+                EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowTextLengthW,
+                GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+            },
+        },
+        core::BOOL,
+    };
+
+    unsafe extern "system" fn collect(window: HWND, data: LPARAM) -> BOOL {
+        unsafe {
+            if IsWindowVisible(window) != 0
+                && IsIconic(window) == 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetWindowTextLengthW(window) > 0
+            {
+                let mut pid = 0;
+                GetWindowThreadProcessId(window, &mut pid);
+                let windows = &mut *(data as *mut Vec<(HWND, Pid)>);
+                windows.push((window, Pid::from_u32(pid)));
+            }
+        }
+        1
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut system = System::new();
+    let mut requested_activation = std::collections::HashSet::new();
+    while Instant::now() < deadline
+        && tracker.try_wait().is_ok_and(|status| status.is_none())
+        && main.state::<WindowHandoff>().0.load(Ordering::SeqCst) == generation
+        && !main.is_minimized().unwrap_or(true)
+        && !main.is_fullscreen().unwrap_or(true)
+    {
+        let mut windows: Vec<(HWND, Pid)> = Vec::new();
+        unsafe { EnumWindows(Some(collect), &mut windows as *mut _ as LPARAM) };
+        let pids: Vec<_> = windows.iter().map(|(_, pid)| *pid).collect();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            true,
+            ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+        );
+        let eligible = windows
+            .into_iter()
+            .filter(|(_, pid)| {
+                system.process(*pid).is_some_and(|process| {
+                    process.start_time() >= requested_at
+                        && process
+                            .exe()
+                            .is_some_and(|path| tracking::matches(matcher, path))
+                })
+            })
+            .collect::<Vec<_>>();
+        let foreground = unsafe { GetForegroundWindow() };
+        if eligible.iter().any(|(window, _)| *window == foreground) {
+            return true;
+        }
+        let mut foreground_pid = 0;
+        if !foreground.is_null() {
+            unsafe { GetWindowThreadProcessId(foreground, &mut foreground_pid) };
+        }
+        if foreground_pid == std::process::id()
+            && let Some((window, _)) = eligible.first()
+        {
+            // Let Windows enforce foreground policy. Only minimize GameVault after
+            // the game's own window is actually active.
+            unsafe {
+                if requested_activation.insert(*window as usize) {
+                    SetForegroundWindow(*window);
+                }
+                if GetForegroundWindow() == *window {
+                    return true;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
 }
 
 fn hand_off(
@@ -118,6 +252,7 @@ fn hand_off(
     game: &Game,
     path: &Path,
     child: &mut Child,
+    prepare_window: impl FnOnce(),
 ) -> Result<(), String> {
     let wait = Instant::now();
     while !path.with_extension("ready").exists() {
@@ -133,8 +268,28 @@ fn hand_off(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    prepare_window();
     launching::launch(app, game)?;
     std::fs::write(path.with_extension("armed"), b"armed").map_err(|e| {
         format!("Game launch was handed off, but tracking could not be armed. GameVault remains open: {e}")
     })
+}
+
+fn session_completed(statistics: &Path, id: &str) -> bool {
+    crate::database::open(statistics)
+        .and_then(|db| {
+            db.query_row(
+                "SELECT status='completed' FROM sessions WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())
+        })
+        .unwrap_or(false)
+}
+
+fn restore_window(window: &tauri::WebviewWindow) {
+    if window.unminimize().is_ok() {
+        let _ = window.set_focus();
+    }
 }

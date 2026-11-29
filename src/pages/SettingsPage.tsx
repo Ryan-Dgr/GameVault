@@ -58,9 +58,9 @@ export function SettingsPage({ library, loading, onRefresh, preferences, ready, 
       </section>
       <section className="settings-section">
         <h2 className="action-row"><Gamepad2 size={19} /> Controller</h2>
-        <label className="setting-check"><input type="checkbox" disabled={!ready} checked={preferences.controllerEnabled} onChange={e => update(p => ({ ...p, controllerEnabled: e.target.checked }))} /> Enable controller navigation in fullscreen</label>
+        <label className="setting-check"><input type="checkbox" disabled={!ready} checked={preferences.controllerEnabled} onChange={e => update(p => ({ ...p, controllerEnabled: e.target.checked }))} /> Enable controller navigation</label>
         <p role="status" className="small">{controllerStatus}</p>
-        <p className="small">Use the D-pad or left stick to move, A to select, B to go back, and the shoulder buttons to change sections. Press F11 to switch between fullscreen and windowed mode.</p>
+        <p className="small">Use the D-pad or left stick to move, A / Cross to select, X / Square to toggle a favorite, and B / Circle to go back. The shoulder buttons change sections. Press F11 to switch window modes.</p>
         <button className="secondary-button" onClick={onControllerView}><Gamepad2 size={16} /> {fullscreen ? "Return to windowed" : "Open controller view"}</button>
       </section>
       </div>

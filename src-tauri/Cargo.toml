@@ -1,6 +1,6 @@
 [package]
 name = "gamevault"
-version = "0.4.4"
+version = "0.4.5"
 default-run = "gamevault"
 description = "A local Windows game library and launcher"
 authors = ["Ryan-Dgr"]
@@ -42,7 +42,7 @@ bench = false
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = { version = "0.61", features = ["Win32_System_Performance", "Win32_System_Threading", "Win32_Foundation", "Win32_UI_Controls_Dialogs"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Performance", "Win32_System_Threading", "Win32_Foundation", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 ts-rs = "11.1"

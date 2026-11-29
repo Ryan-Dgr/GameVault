@@ -20,6 +20,7 @@ mod updates;
 pub fn run() {
     tauri::Builder::default()
         .manage(commands::LibraryLock::default())
+        .manage(low_ram::WindowHandoff::default())
         .manage(artwork::ArtworkService::default())
         .manage(storage::StorageState::default())
         .manage(self_update::UpdaterState::default())
