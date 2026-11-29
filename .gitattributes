@@ -1,0 +1,2 @@
+# The Rust generator emits LF and the DTO contract test compares the exact output.
+/src/services/models.ts text eol=lf
