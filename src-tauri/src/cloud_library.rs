@@ -357,7 +357,10 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), String> 
             println!("{}", device::load_or_create(&data_directory(None)?)?);
             Ok(())
         }
-        [command, config_path] if command == "sync" && Path::new(config_path).is_absolute() => {
+        [command, config_path]
+            if (command == "sync" || command == "self-check")
+                && Path::new(config_path).is_absolute() =>
+        {
             let bytes = File::open(config_path)
                 .ok()
                 .and_then(|file| bounded_read(file, 16 * 1024))
@@ -366,9 +369,16 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), String> 
                 serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                     .map_err(|_| "Invalid Cloud publisher configuration.")?;
             let directory = data_directory(config.data_directory.clone())?;
-            sync(config, &directory)
+            if command == "sync" {
+                sync(config, &directory)
+            } else {
+                Publisher::new(config).map(|_| ())
+            }
         }
-        _ => Err("Use device-id or sync <absolute-config-path>.".into()),
+        _ => Err(
+            "Use device-id, sync <absolute-config-path>, or self-check <absolute-config-path>."
+                .into(),
+        ),
     }
 }
 

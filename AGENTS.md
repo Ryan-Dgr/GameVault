@@ -35,6 +35,7 @@ Select and read the applicable GameVault skill based on the requested work. A sk
 | Request | Skill |
 | --- | --- |
 | Design, implement or verify GameVault Cloud, its self-hosted backend, private networking or remote PC and streaming integration | `gamevault-cloud` |
+| Publish a stable Cloud build, migrate or update the Docker deployment, or update and roll back Windows Cloud tools | `gamevault-cloud-deploy` |
 | Diagnose or fix broken behavior, bugs or regressions | `gamevault-bugfix` |
 | Add a feature or improve existing behavior that works as designed | `gamevault-feature` |
 | Bump the app version, prepare a release, or build or verify a Windows installer | `gamevault-release` |

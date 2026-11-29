@@ -19,64 +19,9 @@ jobs:
           persist-credentials: false
       - name: Build and boot the Cloud stack on Linux
         run: |
-          node --input-type=module > "$RUNNER_TEMP/cloud.json" <<'NODE'
-          import { randomBytes, randomUUID } from 'node:crypto';
-          import { networkInterfaces } from 'node:os';
-          const { address, netmask } = Object.values(networkInterfaces()).flat()
-            .find(({ family, internal }) => family === 'IPv4' && !internal);
-          const mask = netmask.split('.').map(Number);
-          const broadcast = address.split('.').map((octet, i) => Number(octet) | (255 ^ mask[i])).join('.');
-          console.log(JSON.stringify({
-            operatorToken: randomBytes(32).toString('hex'),
-            agentToken: randomBytes(32).toString('hex'),
-            deviceName: 'Disposable CI PC', sunshineHost: '100.64.0.12',
-            wake: { source: address, broadcast, mac: '02:00:00:00:00:01' },
-            library: { deviceId: randomUUID(), publisherToken: randomBytes(32).toString('hex') }
-          }));
-          NODE
-          sudo install -d -o root -g 10001 -m 0750 /etc/gamevault
-          sudo install -d -o 10001 -g 10001 -m 0700 /var/lib/gamevault
-          sudo install -o root -g 10001 -m 0440 "$RUNNER_TEMP/cloud.json" /etc/gamevault/cloud.json
-          docker build -t gamevault-cloud:phase3 ./cloud
-          docker compose -f cloud/compose.yaml up -d
-          http_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --max-time 2 --retry 8 --retry-connrefused http://127.0.0.1:8787/v1/status)
-          test "$http_status" = 401
-          curl --silent --show-error --fail --max-time 2 http://127.0.0.1:8787/ | grep -q 'Sign in to GameVault Cloud'
-          test "$(ss -H -ltn 'sport = :8787' | awk '{ print $4 }')" = 127.0.0.1:8787
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          const { library } = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/cloud.json'));
-          const result = await fetch('http://127.0.0.1:8787/v1/agent/library', {
-            method: 'PUT',
-            headers: { Authorization: 'Bearer ' + library.publisherToken, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ schemaVersion: 1, deviceId: library.deviceId, revision: 1,
-              completePlatforms: ['steam'], games: [
-                { gameId: 'steam:42', name: 'Fixture game', platform: 'steam', installed: true, cover: null }
-              ] }),
-          });
-          assert.equal(result.status, 200);
-          NODE
-          docker compose -f cloud/compose.yaml restart
-          curl --silent --output /dev/null --max-time 2 --retry 8 --retry-connrefused http://127.0.0.1:8787/
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          const { operatorToken } = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/cloud.json'));
-          const result = await fetch('http://127.0.0.1:8787/v1/library', {
-            headers: { Authorization: 'Bearer ' + operatorToken },
-          });
-          assert.equal(result.status, 200);
-          const catalog = await result.json();
-          assert.equal(catalog.revision, 1);
-          assert.equal(catalog.games[0].name, 'Fixture game');
-          NODE
-      - name: Stop the disposable stack
-        if: always()
-        run: |
-          docker compose -f cloud/compose.yaml logs
-          docker compose -f cloud/compose.yaml down
+          docker build -t gamevault-cloud:ci-${GITHUB_SHA} ./cloud
+          bash cloud/deploy/smoke-container.sh "gamevault-cloud:ci-${GITHUB_SHA}"
+      - run: python3 -m unittest discover -s cloud/deploy -p 'test_*.py'
   windows:
     runs-on: windows-latest
     steps:
@@ -92,6 +37,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: node --test cloud/server.test.mjs cloud/library.test.mjs
+      - name: Verify signed Windows Cloud package handling
+        shell: pwsh
+        run: ./cloud/deploy/test-windows.ps1
       - name: Parse the Windows Cloud tasks
         shell: powershell
         run: |

@@ -5,6 +5,8 @@ description: Use for GameVault Cloud design, development and verification, inclu
 
 # Build GameVault Cloud
 
+Use `gamevault-cloud-deploy` for stable Cloud publication, deployment, migration and signed operational updates. Read its workflow before preparing deployment changes.
+
 ## Architecture and constraints
 
 - Run a lightweight self-hosted backend in Docker on Ubuntu Server. Use the private Tailscale network for connectivity. Keep sensitive APIs and administration interfaces inaccessible from the public internet. Verify effective interfaces, port publishing and network access rules.

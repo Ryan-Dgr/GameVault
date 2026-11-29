@@ -1,5 +1,7 @@
 # Upgrade an existing GameVault Cloud installation
 
+For signed stable releases distributed through GitHub Container Registry, use the [one-time deployment migration](CLOUD-DEPLOY.md).
+
 Use the verified feature-branch revision on Ubuntu and on the Windows build machine. The current operator token, agent token, Tailnet address, and SYSTEM startup task carry forward. Use a new credential scoped to a separate library publisher.
 
 ## Upgrade the Ubuntu container

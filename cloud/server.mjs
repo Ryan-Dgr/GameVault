@@ -123,6 +123,10 @@ export function cloudServer(config, {
           (request.headers['content-length'] !== undefined && request.headers['content-length'] !== '0'))) {
         return rejectBody(400, 'unexpectedBody');
       }
+      if (request.url === '/health/ready' && request.method === 'GET') {
+        const ready = !config.library || Boolean(library);
+        return send(ready ? 200 : 503, { ready });
+      }
       const file = assets.get(request.url);
       if (file && (request.method === 'GET' || request.method === 'HEAD')) {
         const [data, type] = file;

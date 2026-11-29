@@ -97,6 +97,7 @@ test('legacy config serves the sign-in shell and keeps Phase 1 operator API comp
   assert.equal(page.headers.get('access-control-allow-origin'), null);
   for (const asset of ['/dashboard.css', '/dashboard.mjs']) assert.equal((await request(asset)).status, 200);
   assert.equal((await request('/v1/status', operatorToken)).status, 200);
+  assert.deepEqual(await (await request('/health/ready')).json(), { ready: true });
   assert.equal((await request(catalog, operatorToken)).status, 404);
 });
 
@@ -108,6 +109,9 @@ test('an unavailable catalog mount preserves the dashboard and Phase 1 routes', 
   assert.equal((await request(publisher, publisherToken)).status, 503);
   assert.equal((await request('/')).status, 200);
   assert.equal((await request('/v1/status', operatorToken)).status, 200);
+  const readiness = await request('/health/ready');
+  assert.equal(readiness.status, 503);
+  assert.deepEqual(await readiness.json(), { ready: false });
 });
 
 test('catalog and covers enforce role, enrollment, versions, exact routes, and payload bounds', async t => {

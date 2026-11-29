@@ -5,6 +5,8 @@ description: Use for GameVault app version bumps, release preparation, changelog
 
 # Prepare a GameVault release
 
+This workflow covers the desktop `vX.Y.Z` releases and Tauri signing. For an independent Cloud `cloud-vX.Y.Z` release, apply `gamevault-cloud-deploy` and use its separate GitHub Actions workflow and signing key.
+
 1. Read `AGENTS.md`, `docs/UPDATER.md` and the CI and release workflows in `.github/workflows/`. Check Git status, identify the previous release tag and inspect the complete candidate diff, including intended local changes. Ask `reviewer` to check correctness, regressions and CPU/RAM risk. Ask `qa_tester` to run the checks and verify release artifacts independently. Coordinate build commands that share output directories.
 2. Verify the intended version in `package.json`, its root entries in `package-lock.json`, the GameVault package in `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`. Use the verified changes to write `docs/releases/vX.Y.Z.md`, which the release workflow also uses in the updater manifest.
 3. Run the full frontend and Rust suites, type check, production frontend build, Rust formatting, tracker build and Clippy as defined in `.github/workflows/ci.yml`. Fix blocking findings in scope and rerun the affected checks. Report any blocked checks accurately.

@@ -17,6 +17,8 @@ Power requests require a UUID v4 `Idempotency-Key`. Accepted or attempted dispat
 
 Errors use `{"error":"<code>"}` and an HTTP status. Common statuses are 400 for invalid requests, 401 for invalid credentials, 403 for credential role mismatch, 409 for action conflicts or incompatible PC state, 429 for cooldown and 503 for UDP dispatch failure.
 
+`GET /health/ready` returns `{"ready":true}` when the server is ready, or 503 with `{"ready":false}` when enrolled catalog storage is unavailable. The loopback container probe uses this credential-free endpoint. It never checks power or streams and discloses no catalog or credential data.
+
 ## Library synchronization
 
 The one-way catalog uses the existing Steam, Epic and manual detection paths. The optional server `library` configuration enrolls the gaming user's existing device UUID and a separate publisher bearer credential. Phase 1 credentials and routes use the same contract. All routes use the same Tailscale HTTPS origin.
