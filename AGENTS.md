@@ -34,11 +34,14 @@ Select and read the applicable GameVault skill based on the requested work. A sk
 
 | Request | Skill |
 | --- | --- |
+| Design, implement or verify GameVault Cloud, its self-hosted backend, private networking or remote PC and streaming integration | `gamevault-cloud` |
 | Diagnose or fix broken behavior, bugs or regressions | `gamevault-bugfix` |
 | Add a feature or improve existing behavior that works as designed | `gamevault-feature` |
 | Bump the app version, prepare a release, or build or verify a Windows installer | `gamevault-release` |
 
 For a request that covers implementation and release preparation, use the bugfix or feature skill for the implementation and the release skill for packaging and release verification. Read the applicable `.agents/skills/<skill>/SKILL.md` before starting that phase.
+
+For GameVault Cloud work, use `gamevault-cloud` as the primary skill and follow its cloud architecture and independent security review workflow. Use `gamevault-release` for desktop packaging or release phases in the same task. Production server deployment requires separate, explicit authorization. Before pushing, check for deployment triggers on the destination branch or tag. Use a destination without a production deployment trigger unless the deployment is authorized.
 
 At the start of each task, briefly name the selected skill and report any subagents already invoked. Announce additional skills when switching phases. Follow each skill's delegation instructions for `debugger`, `reviewer` and `qa_tester`, with application edits owned by the main agent. In the result, list the subagents actually invoked and the checks they performed. Report checks done directly when no subagent took them on.
 
