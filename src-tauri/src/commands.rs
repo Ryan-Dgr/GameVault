@@ -285,11 +285,23 @@ pub async fn set_custom_artwork(
     app: tauri::AppHandle,
     state: State<'_, LibraryLock>,
     artwork: State<'_, ArtworkService>,
-    id: String,
-    bytes: Vec<u8>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected a binary artwork upload".into());
+    };
+    let id: String = request
+        .headers()
+        .get("x-gamevault-game-id")
+        .and_then(|header| header.to_str().ok())
+        .and_then(|header| serde_json::from_str(header).ok())
+        .ok_or("Missing or invalid artwork game ID")?;
     known_game(&state, &id)?;
     let directory = app_file(&app, "artwork")?;
+    if bytes.len() as u64 > crate::artwork::MAX_BYTES {
+        return Err("Choose an image under 8 MB.".into());
+    }
+    let bytes = bytes.clone();
     let artwork = artwork.inner().clone();
     tauri::async_runtime::spawn_blocking(move || artwork.set_custom(&directory, &id, &bytes))
         .await

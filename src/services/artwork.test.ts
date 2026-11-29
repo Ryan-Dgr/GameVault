@@ -11,7 +11,7 @@ describe("artwork requests", () => {
     const { artworkService } = await import("./artwork");
     const first = artworkService.load("steam:400", "cover");
     expect(artworkService.load("steam:400", "cover")).toBe(first);
-    expect((await first).url).toMatch(/^http:\/\/asset.localhost\/cover.jpg\?v=/);
+    expect((await first).url).toBe("http://asset.localhost/cover.jpg?v=0");
     expect(call).toHaveBeenCalledTimes(1);
   });
   it("limits active downloads to four and lets queued requests finish", async () => {
@@ -42,5 +42,21 @@ describe("artwork requests", () => {
     await expect(artworkService.setCustom("manual:1", { size: 9 * 1024 * 1024 } as File)).rejects.toThrow("8 MB");
     await expect(artworkService.setCustom("manual:1", { size: 100, type: "image/svg+xml" } as File)).rejects.toThrow("JPEG");
     expect(call).not.toHaveBeenCalled();
+  });
+  it("sends image bytes as a raw buffer and advances only the changed game's revision", async () => {
+    const { call } = await import("./library");
+    const { artworkService } = await import("./artwork");
+    vi.mocked(call).mockResolvedValue({ path: "cached.jpg", source: "custom", message: null });
+    const id = "manual:café";
+    const bytes = Uint8Array.of(137, 80, 78, 71).buffer;
+    const initial = await artworkService.load(id, "cover");
+    expect((await artworkService.load(id, "cover", true)).url).toBe(initial.url);
+    await artworkService.setCustom(id, { size: 4, type: "image/png", arrayBuffer: async () => bytes } as File);
+    const upload = vi.mocked(call).mock.calls.find(([command]) => command === "set_custom_artwork");
+    expect(upload?.[1]).toBe(bytes);
+    expect(JSON.parse(upload?.[2]?.headers["x-gamevault-game-id"] ?? "")).toBe(id);
+    expect((await artworkService.load(id, "cover")).url).toBe("http://asset.localhost/cached.jpg?v=1");
+    expect((await artworkService.load(id, "hero")).url).toBe("http://asset.localhost/cached.jpg?v=1");
+    expect((await artworkService.load("manual:other", "cover")).url).toBe(initial.url);
   });
 });
