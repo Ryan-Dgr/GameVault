@@ -477,6 +477,16 @@ async function cancelLaunch(current) {
   }
 }
 
+function closeLaunch() {
+  const current = session;
+  launchDialog.close();
+  if (!current?.launch) return;
+  current.launch = undefined;
+  const gameId = current.detailGame?.gameId;
+  const card = [...grid.children].find(entry => entry.dataset.gameId === gameId);
+  (card ?? search).focus({ preventScroll: true });
+}
+
 async function power(action) {
   const current = session;
   if (!current || (action === 'wake' ? wake.disabled : shutdown.disabled)) return;
@@ -537,14 +547,10 @@ byId('close-detail').addEventListener('click', () => detail.close());
 play.addEventListener('click', () => { if (session) void startLaunch(session); });
 launchCancel.addEventListener('click', () => { if (session) void cancelLaunch(session); });
 launchConnected.addEventListener('click', () => { if (session) showLaunch(session, session.launch, 'connected'); });
-launchClose.addEventListener('click', () => launchDialog.close());
-launchDialog.addEventListener('cancel', event => { if (launchClose.hidden) event.preventDefault(); });
-launchDialog.addEventListener('close', () => {
-  if (!launchDialog.open && session?.launch) {
-    session.launch = undefined;
-    const gameId = session.detailGame?.gameId;
-    ([...grid.children].find(card => card.dataset.gameId === gameId) ?? search).focus();
-  }
+launchClose.addEventListener('click', closeLaunch);
+launchDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  if (!launchClose.hidden) closeLaunch();
 });
 detail.addEventListener('close', () => { if (!detail.open) byId('detail-body').replaceChildren(); });
 for (const field of [search, platform, sort]) {
