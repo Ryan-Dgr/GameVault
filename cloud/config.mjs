@@ -45,7 +45,9 @@ export function validateConfig(config, interfaces) {
     check(library && typeof library.deviceId === 'string' && deviceIdPattern.test(library.deviceId), 'library.deviceId');
     check(typeof library.publisherToken === 'string' && tokenPattern.test(library.publisherToken) &&
       library.publisherToken !== operatorToken && library.publisherToken !== agentToken, 'library.publisherToken');
-    validated.library = { deviceId: library.deviceId, publisherToken: library.publisherToken };
+    check(library.remoteLaunch === undefined || typeof library.remoteLaunch === 'boolean', 'library.remoteLaunch');
+    validated.library = { deviceId: library.deviceId, publisherToken: library.publisherToken,
+      ...(library.remoteLaunch === true ? { remoteLaunch: true } : {}) };
   }
   return validated;
 }

@@ -37,6 +37,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: node --test cloud/server.test.mjs cloud/library.test.mjs
+      - run: node --check cloud/web/dashboard.mjs
       - name: Verify signed Windows Cloud package handling
         shell: pwsh
         run: ./cloud/deploy/test-windows.ps1
@@ -56,4 +57,4 @@ jobs:
         run: node scripts/build-tracker.mjs
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features cloud-publisher -- -D warnings
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features cloud-publisher --bin cloud-publisher
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib --features cloud-publisher

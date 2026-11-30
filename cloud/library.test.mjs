@@ -34,15 +34,16 @@ const game = { gameId: 'steam:42', name: 'Example', platform: 'steam', installed
 const snapshot = (revision, games, completePlatforms = ['steam', 'epic', 'manual']) =>
   ({ schemaVersion: 1, deviceId, revision, completePlatforms, games });
 
-async function fixture(t, { enrolled = true, brokenMount = false, now } = {}) {
+async function fixture(t, { enrolled = true, brokenMount = false, now, remoteLaunch = false,
+  probe = () => false, wake = () => true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'gamevault-cloud-test-'));
   let server;
   let origin;
   const observed = new EventEmitter();
   async function start() {
-    server = cloudServer(enrolled ? config : { ...config, library: undefined }, {
+    server = cloudServer({ ...config, library: enrolled ? { ...config.library, remoteLaunch } : undefined }, {
       libraryPath: brokenMount ? join(directory, 'absent', 'library.sqlite') : join(directory, 'library.sqlite'),
-      probe: () => false, wake: () => true, reportLibraryError: () => {}, now,
+      probe, wake, reportLibraryError: () => {}, now,
     });
     server.on('request', (request, response) => {
       if (request.headers['gamevault-publisher-run']) {
@@ -97,6 +98,151 @@ async function fixture(t, { enrolled = true, brokenMount = false, now } = {}) {
     async restart() { await stop(); await start(); },
   };
 }
+
+function launchApi(api) {
+  const run = randomUUID();
+  const id = randomUUID();
+  const route = '/v1/launch';
+  const hostRoute = '/v1/agent/launch';
+  const status = async () => (await api.request('/v1/status', operatorToken)).json();
+  const create = (epoch, { launchId = id, credential = operatorToken,
+    body = { deviceId, gameId: game.gameId } } = {}) => api.request(route, credential, {
+    method: 'POST', type: 'application/json', body: JSON.stringify(body),
+    headers: { 'GameVault-Launch-Id': launchId, 'GameVault-Launch-Epoch': epoch },
+  });
+  const operator = (method, launchId = id) => api.request(route, operatorToken,
+    { method, headers: { 'GameVault-Launch-Id': launchId } });
+  const host = (method, extra, { worker = run, device = deviceId, credential = publisherToken } = {}) =>
+    api.request(hostRoute, credential, { method,
+      headers: { 'GameVault-Publisher-Run': worker, 'GameVault-Device-Id': device, ...extra } });
+  return { id, status, create, operator, poll: (state, options) => host('GET', { 'GameVault-Session': state }, options),
+    report: (result, options) => host('POST', { 'GameVault-Launch-Id': id, 'GameVault-Launch-Result': result }, options) };
+}
+
+test('remote Play wakes once and waits for unlock and Sunshine before allowing one bound dispatch', async t => {
+  let time = 0;
+  let reachable = false;
+  let wakes = 0;
+  const api = await fixture(t, { remoteLaunch: true, now: () => time, probe: () => reachable,
+    wake: () => { wakes++; return true; } });
+  await api.publish(snapshot(1, [game]));
+  const play = launchApi(api);
+  const { launchEpoch } = await play.status();
+  assert.equal((await play.create(launchEpoch, { credential: publisherToken })).status, 403);
+  assert.equal((await play.create(launchEpoch, { body: { deviceId, gameId: game.gameId, args: ['x'] } })).status, 400);
+  assert.equal((await play.create(launchEpoch, { body: { deviceId: randomUUID(), gameId: game.gameId } })).status, 403);
+  assert.equal((await play.create(launchEpoch, { body: { deviceId, gameId: 'steam:123' } })).status, 409);
+  assert.equal((await play.poll('ready', { credential: agentToken })).status, 403);
+  assert.equal((await play.poll('ready', { device: randomUUID() })).status, 403);
+  const created = await Promise.all([play.create(launchEpoch), play.create(launchEpoch)]);
+  for (const response of created) {
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { id: play.id, state: 'waitingForPc' });
+  }
+  assert.equal(wakes, 1);
+  assert.equal((await play.create(launchEpoch, { launchId: randomUUID() })).status, 409);
+  assert.deepEqual(await (await play.poll('locked')).json(), { command: null });
+  assert.equal((await (await play.operator('GET')).json()).state, 'waitingForUnlock');
+  assert.deepEqual(await (await play.poll('ready')).json(), { command: null });
+  assert.equal((await (await play.operator('GET')).json()).state, 'waitingForSunshine');
+  assert.equal((await play.report('claim')).status, 409);
+  reachable = true;
+  time += 2000;
+  assert.deepEqual(await (await play.poll('ready')).json(), { command: { id: play.id, deviceId, gameId: game.gameId } });
+  assert.equal((await play.report('complete')).status, 409);
+  assert.equal((await play.report('claim', { worker: randomUUID() })).status, 409);
+  const claims = await Promise.all([play.report('claim'), play.report('claim')]);
+  assert.deepEqual(claims.map(response => response.status).sort(), [200, 409]);
+  assert.equal((await play.operator('DELETE')).status, 409);
+  const shutdown = await api.request('/v1/power/shutdown', operatorToken,
+    { method: 'POST', headers: { 'Idempotency-Key': randomUUID() } });
+  assert.equal((await shutdown.json()).error, 'deviceBusy');
+  assert.equal((await play.report('complete')).status, 200);
+  assert.equal((await (await play.operator('GET')).json()).state, 'complete');
+  assert.equal((await play.report('claim')).status, 409);
+});
+
+test('remote launch cancellation, expiry, and restart invalidate stale grants', async t => {
+  let time = 0;
+  const api = await fixture(t, { remoteLaunch: true, now: () => time, probe: () => true });
+  await api.publish(snapshot(1, [game]));
+  const first = launchApi(api);
+  const { launchEpoch } = await first.status();
+  await first.create(launchEpoch);
+  assert.ok((await (await first.poll('ready')).json()).command);
+  assert.equal((await (await first.operator('DELETE')).json()).state, 'cancelled');
+  assert.equal((await first.report('claim')).status, 409);
+  assert.equal((await (await first.create(launchEpoch)).json()).state, 'cancelled');
+  time += 30_000;
+  const second = launchApi(api);
+  assert.equal((await second.create(launchEpoch)).status, 202);
+  assert.ok((await (await second.poll('ready')).json()).command);
+  time += 15_000;
+  assert.equal((await second.report('claim')).status, 409);
+  assert.equal((await (await second.operator('GET')).json()).state, 'offerExpired');
+  time += 15_000;
+  const third = launchApi(api);
+  assert.equal((await third.create(launchEpoch)).status, 202);
+  await third.poll('ready');
+  assert.equal((await third.report('claim')).status, 200);
+  time += 15_000;
+  assert.equal((await (await third.operator('GET')).json()).state, 'unknown');
+  assert.equal((await third.report('claim')).status, 409);
+  await api.restart();
+  assert.equal((await (await third.create(launchEpoch)).json()).error, 'staleLaunchEpoch');
+  assert.equal((await third.report('claim')).status, 409);
+  assert.equal((await third.operator('GET')).status, 404);
+});
+
+test('blocked sessions and failed wake surface specific errors while remote launch remains opt-in', async t => {
+  let time = 0;
+  const disabled = await fixture(t);
+  assert.equal((await launchApi(disabled).status()).launchEpoch, undefined);
+  assert.equal((await launchApi(disabled).poll('ready')).status, 404);
+  const api = await fixture(t, { remoteLaunch: true, now: () => time, wake: () => false });
+  await api.publish(snapshot(1, [game]));
+  const first = launchApi(api);
+  const { launchEpoch } = await first.status();
+  await first.create(launchEpoch);
+  assert.equal((await (await first.operator('GET')).json()).state, 'wakeFailed');
+  time += 30_000;
+  await api.request('/v1/agent/heartbeat', agentToken,
+    { method: 'POST', headers: { 'GameVault-Agent-Run': randomUUID() } });
+  const second = launchApi(api);
+  await second.create(launchEpoch);
+  assert.equal((await (await second.operator('GET')).json()).state, 'waitingForSession');
+  time += 179_000;
+  assert.deepEqual(await (await second.poll('locked')).json(), { command: null });
+  time += 1000;
+  assert.equal((await (await second.operator('GET')).json()).state, 'waitingForUnlockTimeout');
+});
+
+test('launch excludes a dispatched shutdown and wakes once if fresh reachability goes stale', async t => {
+  let time = 0;
+  let wakes = 0;
+  const api = await fixture(t, { remoteLaunch: true, now: () => time, wake: () => { wakes++; return true; } });
+  await api.publish(snapshot(1, [game]));
+  const agent = () => api.request('/v1/agent/heartbeat', agentToken,
+    { method: 'POST', headers: { 'GameVault-Agent-Run': run } });
+  const run = randomUUID();
+  await agent();
+  assert.equal((await api.request('/v1/power/shutdown', operatorToken,
+    { method: 'POST', headers: { 'Idempotency-Key': randomUUID() } })).status, 202);
+  assert.deepEqual(await (await agent()).json(), { command: 'shutdown' });
+  const play = launchApi(api);
+  const { launchEpoch } = await play.status();
+  assert.equal((await (await play.create(launchEpoch)).json()).error, 'deviceBusy');
+  time += 30_000;
+  await agent();
+  assert.equal((await play.create(launchEpoch)).status, 202);
+  assert.equal((await (await play.operator('GET')).json()).state, 'waitingForSession');
+  assert.equal(wakes, 0);
+  time += 30_000;
+  assert.equal((await (await play.operator('GET')).json()).state, 'waitingForPc');
+  time += 2000;
+  await play.operator('GET');
+  assert.equal(wakes, 1);
+});
 
 test('refresh requires an interactive publisher and completes even if the catalog is unchanged', async t => {
   let clock = 0;

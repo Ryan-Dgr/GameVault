@@ -1,6 +1,6 @@
 FROM node:24-alpine
 WORKDIR /app
-COPY config.mjs library.mjs network.mjs server.mjs ./
+COPY config.mjs launch.mjs library.mjs network.mjs server.mjs ./
 COPY web/ ./web/
 USER 10001:10001
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \

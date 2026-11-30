@@ -102,6 +102,14 @@ Run these steps as the Windows account that owns the GameVault library and uses 
 
 If the catalog returns HTTP 503 after enrollment, check the container log, the ownership of the catalog mount, and whether the configured UUID matches the stored catalog. Preserve the database while investigating. Phase 1 status and power controls remain available. Restart the container after correcting the catalog issue.
 
+## Enable remote play
+
+After updating both the server and the Windows Publisher through the signed Cloud update workflow, set `library.remoteLaunch` to `true` in the existing server `cloud.json` and set `remoteLaunch` to `true` at the top level of `publisher.local.json` on Windows. Restart the container and the interactive publisher task to load the settings. To disable Play, remove the flags or set them to `false` and restart both components. Keep the existing enrollment and catalog data.
+
+On the client, connect to Tailscale, add the gaming PC's Tailscale address in Moonlight and pair with Sunshine. Ensure Sunshine offers a **Desktop** application with no commands configured. In the dashboard, open an installed game and select **Play**. After the launch is accepted, open the paired PC in Moonlight and select **Desktop**. GameVault Desktop is optional on the client. If a wake ends at the Windows sign-in screen or a lock screen, the gaming user must sign in or unlock the physical console before the request expires. [Sunshine configuration](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html)
+
+Moonlight Qt on Windows, macOS and Linux also accepts `moonlight stream <paired-host> Desktop` from a local shortcut. The dashboard uses the manual Moonlight handoff because the reviewed Qt and iOS clients lack a supported browser URL handler and Android's native app shortcut is reserved for Android's launcher. Confirm picture and input in Moonlight after connecting. [Qt CLI](https://github.com/moonlight-stream/moonlight-qt/blob/master/app/cli/commandlineparser.cpp) · [Qt browser URI request](https://github.com/moonlight-stream/moonlight-qt/issues/1874) · [iOS URL scheme request](https://github.com/moonlight-stream/moonlight-ios/issues/742) · [Android manifest](https://github.com/moonlight-stream/moonlight-android/blob/master/app/src/main/AndroidManifest.xml)
+
 ## Roll back
 
 1. Stop and disable the gaming user's `GameVault Cloud Publisher` task. Keep the existing `GameVault Cloud Agent` startup task running.

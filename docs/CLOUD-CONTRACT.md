@@ -42,7 +42,22 @@ The server holds one in-memory refresh at a time and returns the same ID for con
 
 Games missing from a complete platform scan become uninstalled. Absences in an incomplete scan preserve last-known entries while still accepting positively detected games. Older uninstalled entries may be discarded to make room. A manual game's installation status reflects its saved executable. The catalog is scoped by device, and cloud synchronization leaves the original desktop catalog and session history in place.
 
-For future launching, use the enrolled `deviceId` and stored `gameId` to look up a game, then resolve and validate the current saved target on Windows. The catalog carries no local executable paths, launch arguments, or arbitrary remote addresses.
+## Remote play
+
+Remote play is opt-in on the server and publisher. The catalog carries no executable paths or arguments. Its `installed` flag is a prerequisite for requesting a launch. The publisher resolves the exact ID again against the locally installed library before requesting a dispatch grant.
+
+| Route | Credential | Request and response |
+| --- | --- | --- |
+| `GET /v1/status` | Operator | Adds `launchEpoch` when remote play is enabled. |
+| `POST /v1/launch` | Operator | Requires `GameVault-Launch-Id` (UUID v4), `GameVault-Launch-Epoch` from status and a JSON body containing only `deviceId` and `gameId`. Returns 202 with `id` and `state`. |
+| `GET /v1/launch` | Operator | Reads the receipt for `GameVault-Launch-Id`. |
+| `DELETE /v1/launch` | Operator | Cancels an unclaimed launch identified by `GameVault-Launch-Id`. Returns its receipt or 409 if dispatch has already been claimed. |
+| `GET /v1/agent/launch` | Publisher | Requires `GameVault-Device-Id`, `GameVault-Publisher-Run` (process UUID v4) and `GameVault-Session` (`ready`, `locked` or `unavailable`). An idle poll waits up to 20 seconds. Returns `{"command":null}` or a command with `id`, `deviceId` and `gameId`. |
+| `POST /v1/agent/launch` | Publisher | Requires the same device and run headers plus `GameVault-Launch-Id` and `GameVault-Launch-Result`. `claim` consumes the one-time grant. The same run may then report `complete`, `alreadyRunning`, `notInstalled`, `locked` or `failed`. Success returns `{"accepted":true}`. |
+
+One launch may wait for up to three minutes. The Cloud server can send one wake request using the existing power controls if no recent evidence shows the PC online. It offers the command only to a ready publisher when Sunshine is reachable. Offers expire after 15 seconds and are never reassigned. The server checks readiness and Sunshine again at claim, and the publisher checks the active unlocked Windows console immediately before local dispatch. A launch acknowledgement reports the local handoff or an already-running match. Moonlight reports the actual streaming outcome in the client.
+
+Repeating the same launch ID and game within the current server epoch returns the current receipt. A different game with that ID conflicts. A restart clears pending launches and receipts and changes the epoch. If a submission or dispatch acknowledgement is lost, check the existing receipt and inspect the PC before issuing a new launch. A missing result becomes `unknown` 15 seconds after claim. Closing the dashboard leaves a pending launch eligible until it is cancelled or expires. The server applies a 30-second cooldown and excludes conflicting shutdowns during launch.
 
 ## Future session ingestion
 

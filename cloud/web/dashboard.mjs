@@ -5,6 +5,11 @@ const tokenField = byId('token');
 const dashboard = byId('dashboard');
 const grid = byId('game-grid');
 const detail = byId('game-detail');
+const play = byId('play-game');
+const launchDialog = byId('launch-dialog');
+const launchCancel = byId('launch-cancel');
+const launchConnected = byId('launch-connected');
+const launchClose = byId('launch-close');
 const confirm = byId('shutdown-confirm');
 const wake = byId('wake');
 const shutdown = byId('shutdown');
@@ -29,18 +34,23 @@ class ApiError extends Error {
   }
 }
 
-async function api(current, path, { method = 'GET', id, libraryRefresh } = {}) {
+async function api(current, path, { method = 'GET', id, libraryRefresh, launchId, body } = {}) {
   const headers = { Authorization: `Bearer ${current.token}` };
   if (id) headers['Idempotency-Key'] = id;
   if (libraryRefresh) headers['GameVault-Library-Refresh'] = libraryRefresh;
+  if (launchId) headers['GameVault-Launch-Id'] = launchId;
+  if (body) {
+    headers['Content-Type'] = 'application/json';
+    headers['GameVault-Launch-Epoch'] = current.status.launchEpoch;
+  }
   const response = await fetch(path, {
-    method, headers, credentials: 'omit', redirect: 'error', cache: 'no-store',
+    method, headers, body: body && JSON.stringify(body), credentials: 'omit', redirect: 'error', cache: 'no-store',
     signal: AbortSignal.any([current.abort.signal, AbortSignal.timeout(12_000)]),
   });
   if (response.ok) return response;
   if (response.status === 401 && session === current) signOut('Sign in again with your operator token.');
-  const body = await response.json().catch(() => ({}));
-  throw new ApiError(response.status, body.error);
+  const error = await response.json().catch(() => ({}));
+  throw new ApiError(response.status, error.error);
 }
 
 function signOut(reason = '', focus = true) {
@@ -53,6 +63,7 @@ function signOut(reason = '', focus = true) {
     for (const url of previous.coverUrls.values()) URL.revokeObjectURL(url);
   }
   detail.close();
+  launchDialog.close();
   confirm.close();
   grid.replaceChildren();
   byId('detail-body').replaceChildren();
@@ -88,6 +99,7 @@ function showStatus(current, status) {
   state('agent-state', status?.agentOnline ?? null, 'Online', 'Unreachable');
   state('sunshine-state', status ? status.sunshine === 'reachable' : null, 'Reachable', 'Unreachable');
   message('moonlight-host', status?.moonlightHost ?? '—');
+  play.hidden = !status?.launchEpoch || !current.detailGame?.installed;
   updatePower(current);
 }
 
@@ -282,6 +294,7 @@ function artwork(current, game, immediate = false) {
 
 function showGame(current, game) {
   current.detailGame = game;
+  play.hidden = !current.status?.launchEpoch || !game.installed;
   message('detail-title', game.name);
   const facts = document.createElement('dl');
   const fields = [
@@ -343,11 +356,126 @@ function renderGames(current) {
 }
 
 const powerErrors = {
+  deviceBusy: 'Cancel the pending launch or wait for the launch request to finish before shutting down.',
   alreadyOnline: 'The Windows agent is already online.',
   agentUnreachable: 'The Windows agent is unreachable.',
   powerCooldown: 'Wait 30 seconds before submitting another power action.',
   wakeFailed: 'The server could not send the Wake-on-LAN packet.',
 };
+
+const launchProgress = {
+  waitingForPc: 'Waking the gaming PC…',
+  waitingForSession: 'Waiting for the gaming user to sign in to Windows and the publisher to start…',
+  waitingForUnlock: 'Unlock the gaming PC to continue.',
+  waitingForSunshine: 'Waiting for Sunshine to become reachable over Tailscale…',
+  waitingForLaunch: 'Checking the game on the gaming PC…',
+  launching: 'Sending the game to its launcher…',
+};
+const launchMessages = {
+  complete: 'Launch accepted. Connect through Moonlight to see the game.',
+  alreadyRunning: 'The game is already running. Connect through Moonlight to continue.',
+  connected: 'Stream marked as connected.',
+  cancelled: 'Launch cancelled.',
+  waitingForPcTimeout: 'The PC did not respond. Check power, Wake-on-LAN and Tailscale, then try again.',
+  waitingForSessionTimeout: 'The gaming session was unavailable. Sign in to Windows and check that the interactive publisher is enabled for remote launch.',
+  waitingForUnlockTimeout: 'The gaming PC stayed locked. Unlock Windows and try again.',
+  waitingForSunshineTimeout: 'Sunshine was unavailable. Check that Sunshine is running and reachable over Tailscale.',
+  waitingForLaunchTimeout: 'The publisher did not accept the launch. Check the gaming user’s publisher and try again.',
+  offerExpired: 'The publisher did not accept the launch in time. Check the gaming PC and try again.',
+  wakeFailed: 'Wake-on-LAN could not send the packet. Check the server’s LAN configuration.',
+  locked: 'The Windows session became unavailable before launch. Sign in or unlock it and try again.',
+  notInstalled: 'The game is no longer installed on the gaming PC. Refresh the library.',
+  gameNotInstalled: 'The game is no longer marked installed. Refresh the library.',
+  failed: 'Windows could not start the game. Check its launcher or saved executable on the gaming PC.',
+  unknown: 'The launch outcome is unknown. Check the gaming PC through Moonlight before trying again.',
+  deviceBusy: 'A launch or shutdown request is already pending for this PC.',
+  powerCooldown: 'A power request was just sent. Wait 30 seconds and try again.',
+  launchCooldown: 'Wait 30 seconds before requesting another launch.',
+  launchDisabled: 'Remote launch is disabled on the Cloud server.',
+  libraryUnavailable: 'The server’s library is unavailable. Try again after it is restored.',
+};
+
+function showLaunch(current, attempt, state) {
+  if (session !== current || current.launch !== attempt) return;
+  attempt.state = state;
+  const connect = ['complete', 'alreadyRunning', 'unknown'].includes(state);
+  message('launch-host', attempt.host);
+  message('launch-message', launchProgress[state] ?? launchMessages[state] ?? (
+    state === 'sending' ? 'Requesting launch…' : 'Could not start a game launch. Refresh the dashboard and try again.'));
+  byId('launch-connect').hidden = !connect;
+  launchConnected.hidden = !connect;
+  launchCancel.hidden = !launchProgress[state] || state === 'launching' || attempt.claimed;
+  launchCancel.disabled = Boolean(attempt.cancelling);
+  launchClose.hidden = Boolean(launchProgress[state]) || state === 'sending';
+}
+
+async function startLaunch(current) {
+  if (play.hidden || current.launch) return;
+  const game = current.detailGame;
+  const attempt = { id: crypto.randomUUID(), host: current.status.moonlightHost };
+  current.launch = attempt;
+  const body = { deviceId: current.catalog.deviceId, gameId: game.gameId };
+  message('launch-title', `Play ${game.name}`);
+  detail.close();
+  showLaunch(current, attempt, 'sending');
+  launchDialog.showModal();
+  const options = { launchId: attempt.id };
+  try {
+    let response;
+    try {
+      response = await api(current, '/v1/launch', { ...options, method: 'POST', body });
+    } catch (error) {
+      if (error.message !== 'staleLaunchEpoch') throw error;
+      await readStatus(current);
+      if (session !== current) return;
+      response = await api(current, '/v1/launch', { ...options, method: 'POST', body });
+    }
+    showLaunch(current, attempt, (await response.json()).state);
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500) {
+      showLaunch(current, attempt, error.message);
+      return;
+    }
+    // A response can be lost after the request was accepted. Only read its receipt.
+    showLaunch(current, attempt, 'waitingForLaunch');
+  }
+  const deadline = performance.now() + 205_000;
+  while (session === current && current.launch === attempt && launchProgress[attempt.state] && performance.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2_000));
+    if (session !== current || current.launch !== attempt || !launchProgress[attempt.state]) return;
+    try {
+      const response = await api(current, '/v1/launch', options);
+      const { state } = await response.json();
+      if (launchProgress[attempt.state] && !attempt.cancelling) showLaunch(current, attempt, state);
+    } catch (error) {
+      if (error.status === 404 && !attempt.cancelling) showLaunch(current, attempt, 'unknown');
+    }
+  }
+  if (launchProgress[attempt.state]) showLaunch(current, attempt, 'unknown');
+}
+
+async function cancelLaunch(current) {
+  const attempt = current.launch;
+  if (!attempt || launchCancel.hidden || launchCancel.disabled) return;
+  attempt.cancelling = true;
+  launchCancel.disabled = true;
+  try {
+    const response = await api(current, '/v1/launch', { method: 'DELETE', launchId: attempt.id });
+    showLaunch(current, attempt, (await response.json()).state);
+  } catch (error) {
+    if (error.message === 'launchAlreadyClaimed') {
+      attempt.claimed = true;
+      showLaunch(current, attempt, 'launching');
+    } else if (error.status === 404) {
+      showLaunch(current, attempt, 'unknown');
+    } else if (session === current && current.launch === attempt) {
+      message('launch-message', 'Cancellation could not be confirmed. Try cancelling again.');
+    }
+  } finally {
+    attempt.cancelling = false;
+    if (session === current && current.launch === attempt) launchCancel.disabled = false;
+  }
+}
 
 async function power(action) {
   const current = session;
@@ -406,6 +534,18 @@ shutdown.addEventListener('click', () => confirm.showModal());
 byId('confirm-shutdown').addEventListener('click', () => { confirm.close(); power('shutdown'); });
 byId('cancel-shutdown').addEventListener('click', () => confirm.close());
 byId('close-detail').addEventListener('click', () => detail.close());
+play.addEventListener('click', () => { if (session) void startLaunch(session); });
+launchCancel.addEventListener('click', () => { if (session) void cancelLaunch(session); });
+launchConnected.addEventListener('click', () => { if (session) showLaunch(session, session.launch, 'connected'); });
+launchClose.addEventListener('click', () => launchDialog.close());
+launchDialog.addEventListener('cancel', event => { if (launchClose.hidden) event.preventDefault(); });
+launchDialog.addEventListener('close', () => {
+  if (!launchDialog.open && session?.launch) {
+    session.launch = undefined;
+    const gameId = session.detailGame?.gameId;
+    ([...grid.children].find(card => card.dataset.gameId === gameId) ?? search).focus();
+  }
+});
 detail.addEventListener('close', () => { if (!detail.open) byId('detail-body').replaceChildren(); });
 for (const field of [search, platform, sort]) {
   field.addEventListener('input', () => { if (session) renderGames(session); });

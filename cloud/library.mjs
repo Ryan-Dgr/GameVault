@@ -113,6 +113,7 @@ function libraryStore(db, deviceId) {
 
   return {
     close: () => db.close(),
+    installed: id => games.some(game => game.gameId === id && game.installed),
     revision: () => ({ revision: row?.revision ?? 0 }),
     read: () => serialized ??= Buffer.from(JSON.stringify({
       schemaVersion: 1, deviceId, revision: row?.revision ?? 0, updatedAt: row?.updated_at ?? null,
