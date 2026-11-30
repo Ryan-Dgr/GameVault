@@ -5,9 +5,8 @@ description: Use for GameVault bug reports, broken behavior, crashes and regress
 
 # Fix a GameVault bug
 
-1. Start with the repository's `AGENTS.md`, the current Git status and the failing path. Reproduce the behavior when possible. Record the steps, launch mode, actual behavior and expected result. Use Git history to identify meaningful changes when the problem is a regression.
-2. For complex or cross-layer bugs, delegate independent investigation to `debugger`. Give it the original symptoms and the relevant paths. Use its evidence to confirm the cause and write observable acceptance criteria.
-3. Keep the application edits with the main agent. Fix the cause and add focused regression coverage when automation can reproduce it. Use the checks in `AGENTS.md` and a disposable GameVault profile for tests that write data.
-4. For complex fixes, delegate independent diff review to `reviewer` and acceptance checks to `qa_tester`. Send the current diff, acceptance criteria and relevant paths. Run their work in parallel when they can operate independently. If a role is unavailable, use an available subagent with the equivalent brief, or perform the check directly and report how it was verified.
-5. Resolve confirmed findings and rerun affected checks. Stop when the acceptance criteria and blocking findings are resolved or a specific blocker prevents further progress. Report the cause, the changes, commands and results, and any checks that still need a physical controller, an installed game or user interaction.
-6. Once the fix is tested and reviewed, apply the Git and GitHub rules in `AGENTS.md`: commit as the configured author with the Codex trailer, push normally and verify GitHub co-authorship.
+Apply the workflow level and PR rules in `AGENTS.md`.
+
+1. Reproduce the failing path when possible. Record expected behavior, observed behavior and launch mode. Use relevant Git history for regressions. At STANDARD or DEEP, delegate to `debugger` if independent diagnosis would resolve a specific uncertainty.
+2. Fix the cause and add focused regression coverage where automation can reproduce it. Use a disposable GameVault profile for checks that write data.
+3. Use `reviewer` for a distinct review gap or `qa_tester` for acceptance checks the main agent has yet to cover. Resolve blocking findings and rerun affected checks. Report the cause, results and any outstanding manual verification.

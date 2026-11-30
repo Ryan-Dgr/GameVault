@@ -11,6 +11,9 @@ node_modules
 dist
 dist-ssr
 *.local
+/cloud/cloud.local.json
+/cloud/windows/agent.local.json
+/cloud/windows/publisher.local.json
 
 # Editor directories and files
 .vscode/*

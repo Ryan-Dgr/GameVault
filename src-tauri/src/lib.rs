@@ -1,4 +1,7 @@
 mod artwork;
+mod cloud;
+#[cfg(any(feature = "cloud-publisher", test))]
+pub mod cloud_library;
 mod commands;
 pub mod database;
 pub mod device;
@@ -61,6 +64,10 @@ pub fn run() {
             commands::measure_storage,
             commands::cancel_storage,
             commands::open_platform_updates,
+            cloud::get_cloud_origin,
+            cloud::cloud_connect,
+            cloud::cloud_status,
+            cloud::cloud_power,
             self_update::check_app_update,
             self_update::install_app_update
         ])

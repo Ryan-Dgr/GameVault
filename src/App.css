@@ -205,6 +205,10 @@ td small { display: block; }
 .setting-check { display: flex; align-items: start; gap: .55rem; font-size: .9rem; }
 .setting-check input { margin-top: .24rem; }
 .setting-field { display: grid; gap: .32rem; font-size: .9rem; }
+.cloud-form { display: grid; gap: .65rem; justify-items: start; }
+.cloud-form .setting-field { width: 100%; }
+.cloud-actions { flex-wrap: wrap; }
+:is(.cloud-form, .cloud-actions) button[aria-disabled="true"] { opacity: .55; cursor: default; }
 input:is([type=checkbox], [type=radio]) { accent-color: var(--accent); }
 .updater { display: grid; gap: .6rem; }
 .update-banner {

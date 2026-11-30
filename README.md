@@ -2,6 +2,8 @@
 
 Windows 11 game library built with Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS and Lucide. See the [v0.4.4 Windows verification](docs/V0_4_4.md), the [v0.4.1 release notes](docs/V0_4_1.md) and the [v0.4 redesign notes](docs/V0_4.md).
 
+[GameVault Cloud phase 1 installation on Ubuntu and Portainer](docs/CLOUD-INSTALL.md)
+
 ## Run, build and check
 
 Run these commands in PowerShell from the repository root after adding the [Tauri public key](docs/UPDATER.md).

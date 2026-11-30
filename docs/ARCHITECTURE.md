@@ -23,6 +23,16 @@ The helper shares plain session/database modules, starts no UI runtime and never
 
 The frontend has no general filesystem, shell or opener permission. The executable picker is a Windows dialog exposed through a narrow IPC command. Saving a selected path still goes through the existing executable validation. Images use scoped local asset access and CSP remains enabled. Controller support uses the browser Gamepad API with keyboard and mouse fallback.
 
+## GameVault Cloud
+
+Cloud settings call `src-tauri/src/cloud.rs` through fixed Tauri commands. The Rust client sends authenticated requests to the configured Tailscale Serve origin. The desktop saves that origin separately from local preferences. It fetches Cloud status on connect or refresh and keeps the operator token in memory for the current app session.
+
+`cloud/server.mjs` owns the versioned HTTP API and transient power state. `cloud/config.mjs` validates the configured host, network destinations, and publisher enrollment. `cloud/network.mjs` sends a UDP magic packet from Ubuntu's physical LAN interface and probes the Windows Sunshine port over Tailscale. Sunshine and Moonlight handle streaming directly.
+
+`cloud/windows/agent.ps1` connects outbound from the Windows SYSTEM startup task and can receive one fixed shutdown action bound to the current worker. A separate, interactive task runs the windowless `cloud-publisher.exe` as the gaming user. It syncs once at sign-in and then waits on the existing publisher route for explicit dashboard Refresh requests. It reuses desktop game detection and artwork normalization without starting a WebView. It publishes a metadata allowlist and bounded cover thumbnails using its own credential. `cloud/library.mjs` stores the device's last-known catalog and content-addressed covers in a dedicated SQLite mount.
+
+The browser dashboard in `cloud/web` is served by the same loopback server behind private Tailscale Serve. It holds the operator credential in memory and uses the shared status and power API. See the [installation guide](CLOUD-INSTALL.md), [upgrade procedure](CLOUD-UPGRADE.md), and [Cloud contract](CLOUD-CONTRACT.md).
+
 ## Five Rust concepts compared with TypeScript
 
 1. **Enums carrying data:** `Game::Steam`, `Epic`, `Manual` resemble a TypeScript discriminated union. Rust's exhaustive `match` requires every variant. Serde preserves that tagged representation across IPC. `ProcessMatch` explicitly separates exact-file and directory matching.

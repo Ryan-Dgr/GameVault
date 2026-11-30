@@ -1,4 +1,50 @@
-# Future session ingestion contract
+# GameVault Cloud contract
+
+## Phase 1 API
+
+Requests go to the Tailscale Serve HTTPS origin. Send `Authorization: Bearer <token>`. Phase 1 serves one operator-configured Windows PC, and each token authorizes only the routes for its role. All requests use empty bodies.
+
+| Route | Credential | Response |
+| --- | --- | --- |
+| `GET /v1/status` | Operator | 200 with `apiVersion: 1`, `deviceName`, `pc`, `agentOnline`, `sunshine` and `moonlightHost`. |
+| `POST /v1/power/wake` | Operator | 202 with `{"result":"wakeSent"}` after UDP dispatch. |
+| `POST /v1/power/shutdown` | Operator | 202 with `{"result":"shutdownQueued"}` after queuing a shutdown for the current worker. |
+| `POST /v1/agent/heartbeat` | Agent | 200 with `{"command":null}` or `{"command":"shutdown"}`. Include `GameVault-Agent-Run` with a UUID v4 created at worker startup. |
+
+`pc` and `sunshine` use `reachable` or `unreachable`. The PC is reachable when the Windows worker checked in during the preceding 30 seconds or the Sunshine TCP probe succeeds. `agentOnline` reports just the check-in evidence. The probe is demand-driven and shared for two seconds. A failed probe can reflect service, routing, firewall or power state. `moonlightHost` is the configured Windows Tailscale IPv4 address for manual Moonlight pairing.
+
+Power requests require a UUID v4 `Idempotency-Key`. Accepted or attempted dispatches with the same key and action return the same receipt for two minutes within the running server. Reusing an active key for a different action returns 409. Power dispatches have a 30-second cooldown. Shutdown requires a fresh worker check-in and expires after 20 seconds. A heartbeat from the current worker consumes it once, and a new worker cancels it. Server restarts clear receipts, cooldown and pending shutdown. A lost response can leave the result unknown. Refresh status before submitting a new action. Power receipts express dispatch or queuing, and stream and shutdown outcomes must be observed independently.
+
+Errors use `{"error":"<code>"}` and an HTTP status. Common statuses are 400 for invalid requests, 401 for invalid credentials, 403 for credential role mismatch, 409 for action conflicts or incompatible PC state, 429 for cooldown and 503 for UDP dispatch failure.
+
+`GET /health/ready` returns `{"ready":true}` when the server is ready, or 503 with `{"ready":false}` when enrolled catalog storage is unavailable. The loopback container probe uses this credential-free endpoint. It never checks power or streams and discloses no catalog or credential data.
+
+## Library synchronization
+
+The one-way catalog uses the existing Steam, Epic and manual detection paths. The optional server `library` configuration enrolls the gaming user's existing device UUID and a separate publisher bearer credential. Phase 1 credentials and routes use the same contract. All routes use the same Tailscale HTTPS origin.
+
+| Route | Credential | Purpose |
+| --- | --- | --- |
+| `GET /v1/library` | Operator | Read persisted `schemaVersion`, `deviceId`, `revision`, `updatedAt` and `games`. |
+| `POST /v1/library` | Operator | Request a sync from the available interactive publisher. Empty body. Returns 202 with a refresh `id`, 409 when unavailable, or 429 during cooldown. |
+| `GET /v1/agent/library` | Publisher | Read the current `revision`. Zero means the device has yet to publish. |
+| `PUT /v1/agent/library` | Publisher | Submit an `application/json` snapshot with a fixed Content-Length. On success, get `revision` and `missingCovers`. |
+| `PUT /v1/agent/library/covers/<sha256>` | Publisher | Upload a referenced baseline JPEG as `image/jpeg` with a fixed Content-Length. |
+| `GET /v1/library/covers/<sha256>` | Operator | Download a stored cover. |
+
+A snapshot specifies `schemaVersion: 1`, the enrolled `deviceId`, the current `revision + 1`, `completePlatforms`, and an array of entries. Each entry carries its exact stored `gameId`, `name`, `platform` (`steam`, `epic` or `manual`), `installed` boolean and `cover` (a lowercase SHA-256 digest or null). Unknown fields are ignored. Requests are capped at 1.5 MB for metadata and 96 KiB per JPEG. The catalog holds up to 1,000 entries.
+
+An unchanged snapshot or identical retry returns the existing revision and any covers still needed. Older, skipped or conflicting revisions receive 409. The next sign-in or requested pass checks the latest server revision and converges after an interrupted upload or server rollback. The operator catalog uses null for covers whose bytes have yet to arrive. Catalog changes and cover pruning are committed together, and each validated cover is committed separately. The result stays available from SQLite across server restarts and PC outages.
+
+After the sign-in sync, the publisher makes an authenticated long poll on `GET /v1/agent/library` with a process-scoped UUID v4 in `GameVault-Publisher-Run`. The response is `{"command":null}` after up to 25 seconds of idle time or `{"command":"<refresh-id>"}` for one sync. The publisher acknowledges the command on the same route using that ID in `GameVault-Library-Refresh` and `started` in `GameVault-Library-Result`. The server replies `{"started":true}` for an active command. The next poll can report the same ID with `complete` or `failed`. Older calls without a run header still return the revision. The operator can check a request by adding `GameVault-Library-Refresh` to `GET /v1/library` to read `{"result":"pending|complete|failed|expired"}` instead of the catalog.
+
+The server holds one in-memory refresh at a time and returns the same ID for concurrent requests. Delivery is bound to the waiting publisher process and expires after eight seconds without acknowledgment or four minutes after acknowledgment. The publisher bounds each scan to 210 seconds. A request is never replayed or saved for a later sign-in. A 30-second cooldown bounds repeated requests. Automatic dashboard reads fetch the cached catalog and do not request new scans.
+
+Games missing from a complete platform scan become uninstalled. Absences in an incomplete scan preserve last-known entries while still accepting positively detected games. Older uninstalled entries may be discarded to make room. A manual game's installation status reflects its saved executable. The catalog is scoped by device, and cloud synchronization leaves the original desktop catalog and session history in place.
+
+For future launching, use the enrolled `deviceId` and stored `gameId` to look up a game, then resolve and validate the current saved target on Windows. The catalog carries no local executable paths, launch arguments, or arbitrary remote addresses.
+
+## Future session ingestion
 
 This document defines a proposed `POST /v1/sessions` payload. The desktop app stores these fields locally. Authentication, upload, sync scheduling and server implementation are outside v0.4.1.
 

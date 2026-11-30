@@ -1,0 +1,176 @@
+name: Publish stable GameVault Cloud
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing stable Cloud tag, for example cloud-v1.0.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gamevault-cloud-publication
+  cancel-in-progress: false
+
+jobs:
+  select:
+    if: github.repository == 'Ryan-Dgr/GameVault' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an existing stable tag on this exact main commit
+        env:
+          CLOUD_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          pattern='^cloud-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+          [[ "$CLOUD_VERSION" =~ $pattern ]]
+          test "$(git rev-parse --verify "refs/tags/$CLOUD_VERSION^{commit}")" = "$GITHUB_SHA"
+
+  checks:
+    needs: select
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    needs: select
+    runs-on: ubuntu-latest
+    env:
+      CLOUD_VERSION: ${{ inputs.version }}
+      CLOUD_IMAGE: ghcr.io/ryan-dgr/gamevault-cloud
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Build and test the exact versioned image
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$CLOUD_VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$CLOUD_IMAGE:$CLOUD_VERSION" ./cloud
+          bash cloud/deploy/smoke-container.sh "$CLOUD_IMAGE:$CLOUD_VERSION"
+          mkdir "$RUNNER_TEMP/cloud-image"
+          docker save --output "$RUNNER_TEMP/cloud-image/image.tar" "$CLOUD_IMAGE:$CLOUD_VERSION"
+          cp cloud/compose.yaml cloud/deploy/update-linux.py cloud/deploy/update-windows.ps1 "$RUNNER_TEMP/cloud-image/"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-cloud-image
+          path: ${{ runner.temp }}/cloud-image/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-package:
+    needs: select
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/build-tracker.mjs
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features cloud-publisher --bin cloud-publisher
+      - name: Package tested Windows task payloads
+        shell: pwsh
+        run: |
+          $inputs = @('cloud/windows/agent.ps1', 'cloud/windows/publisher.ps1', 'src-tauri/target/release/cloud-publisher.exe')
+          Compress-Archive -LiteralPath $inputs -DestinationPath (Join-Path $env:RUNNER_TEMP 'cloud-windows.zip')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-cloud-windows
+          path: ${{ runner.temp }}/cloud-windows.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [select, checks, image, windows-package]
+    runs-on: ubuntu-latest
+    environment: cloud-release
+    permissions:
+      contents: write
+      packages: write
+    env:
+      CLOUD_VERSION: ${{ inputs.version }}
+      CLOUD_IMAGE: ghcr.io/ryan-dgr/gamevault-cloud
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-cloud-image
+          path: staging
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-cloud-windows
+          path: staging
+      - name: Validate the signing key before publication
+        env:
+          CLOUD_SIGNING_KEY: ${{ secrets.CLOUD_RELEASE_SIGNING_KEY_PEM }}
+          CLOUD_CERTIFICATE: ${{ vars.CLOUD_RELEASE_CERTIFICATE_DER_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$CLOUD_SIGNING_KEY" && test -n "$CLOUD_CERTIFICATE"
+          printf '%s\n' "$CLOUD_SIGNING_KEY" > "$RUNNER_TEMP/cloud-signing.pem"
+          printf '%s' "$CLOUD_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cloud-signing.cer"
+          openssl x509 -inform DER -in "$RUNNER_TEMP/cloud-signing.cer" -pubkey -noout > "$RUNNER_TEMP/cloud-public.pem"
+          openssl rsa -pubin -in "$RUNNER_TEMP/cloud-public.pem" -noout -text | grep -Eq 'Public-Key: \((3072|4096) bit\)'
+          openssl pkey -in "$RUNNER_TEMP/cloud-signing.pem" -pubout | cmp -s - "$RUNNER_TEMP/cloud-public.pem"
+      - name: Reserve the version and publish the exact tested image
+        id: registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$CLOUD_VERSION" --jq .sha)" = "$GITHUB_SHA"
+          if gh release view "$CLOUD_VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'This release version already exists.' >&2
+            exit 1
+          fi
+          gh release create "$CLOUD_VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --latest=false \
+            --title "GameVault Cloud $CLOUD_VERSION" --notes 'Requires explicit host approval. Deploy the signed image digest.'
+          docker load --input staging/image.tar
+          ref="$CLOUD_IMAGE:$CLOUD_VERSION"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$ref")" = "$CLOUD_VERSION"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          docker push "$ref" | tee "$RUNNER_TEMP/cloud-push.log"
+          digest="$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}) size: [0-9]+/\1/p' "$RUNNER_TEMP/cloud-push.log")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'image=%s@%s\n' "$CLOUD_IMAGE" "$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign the release manifest and publish the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED_IMAGE: ${{ steps.registry.outputs.image }}
+        run: |
+          set -euo pipefail
+          cd staging
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          names = ('cloud-windows.zip', 'update-linux.py', 'update-windows.ps1', 'compose.yaml')
+          manifest = dict(schema=1, version=os.environ['CLOUD_VERSION'], commit=os.environ['GITHUB_SHA'],
+                          image=os.environ['PINNED_IMAGE'],
+                          assets={name: hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in names})
+          Path('cloud-release.json').write_bytes(json.dumps(manifest, separators=(',', ':'), sort_keys=True).encode() + b'\n')
+          PY
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/cloud-signing.pem" -out cloud-release.json.sig cloud-release.json
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/cloud-public.pem" -signature cloud-release.json.sig cloud-release.json
+          gh release upload "$CLOUD_VERSION" --repo "$GITHUB_REPOSITORY" \
+            cloud-release.json cloud-release.json.sig cloud-windows.zip update-linux.py update-windows.ps1 compose.yaml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$CLOUD_VERSION" --jq .sha)" = "$GITHUB_SHA"
+          gh release edit "$CLOUD_VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cloud-signing.pem"

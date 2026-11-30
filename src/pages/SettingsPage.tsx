@@ -1,11 +1,14 @@
 import { Gamepad2, HardDrive, Radar, SlidersHorizontal } from "lucide-react";
 import type { Library, Preferences } from "../services/library";
 import { appVersion } from "../services/desktop";
+import { CloudSettings } from "../components/CloudSettings";
+import type { useCloud } from "../hooks/useCloud";
 
 type Props = {
   library: Library | null; loading: boolean; onRefresh: () => void; preferences: Preferences;
   ready: boolean; update: (change: (preferences: Preferences) => Preferences) => void; controllerStatus: string;
   fullscreen: boolean; onControllerView: () => void;
+  cloud: ReturnType<typeof useCloud>;
 };
 
 const profiles = [
@@ -14,7 +17,7 @@ const profiles = [
   ["tracking", "Low RAM + Tracking", "Close the interface after handoff and record gameplay with a helper that exits when the session ends."],
 ] as const;
 
-export function SettingsPage({ library, loading, onRefresh, preferences, ready, update, controllerStatus, fullscreen, onControllerView }: Props) {
+export function SettingsPage({ library, loading, onRefresh, preferences, ready, update, controllerStatus, fullscreen, onControllerView, cloud }: Props) {
   const tracking = preferences.launchMode !== "strict";
   return <section className="settings-page">
     <header className="page-heading"><div><h1 tabIndex={-1}>Settings</h1><p className="small page-description">Manage launch behavior, library sources and controls.</p></div><span className="small">GameVault {appVersion}</span></header>
@@ -63,6 +66,7 @@ export function SettingsPage({ library, loading, onRefresh, preferences, ready, 
         <p className="small">Use the D-pad or left stick to move, A / Cross to select, X / Square to toggle a favorite, and B / Circle to go back. The shoulder buttons change sections. Press F11 to switch window modes.</p>
         <button className="secondary-button" onClick={onControllerView}><Gamepad2 size={16} /> {fullscreen ? "Return to windowed" : "Open controller view"}</button>
       </section>
+      <CloudSettings cloud={cloud} />
       </div>
     </div>
   </section>;

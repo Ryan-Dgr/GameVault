@@ -11,6 +11,17 @@ permissions:
   contents: read
 
 jobs:
+  cloud-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Build and boot the Cloud stack on Linux
+        run: |
+          docker build -t gamevault-cloud:ci-${GITHUB_SHA} ./cloud
+          bash cloud/deploy/smoke-container.sh "gamevault-cloud:ci-${GITHUB_SHA}"
+      - run: python3 -m unittest discover -s cloud/deploy -p 'test_*.py'
   windows:
     runs-on: windows-latest
     steps:
@@ -25,10 +36,24 @@ jobs:
       - run: rustup component add rustfmt clippy
       - run: npm ci
       - run: npm test
+      - run: node --test cloud/server.test.mjs cloud/library.test.mjs
+      - name: Verify signed Windows Cloud package handling
+        shell: pwsh
+        run: ./cloud/deploy/test-windows.ps1
+      - name: Parse the Windows Cloud tasks
+        shell: powershell
+        run: |
+          foreach ($file in 'cloud/windows/agent.ps1', 'cloud/windows/publisher.ps1') {
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $file).Path, [ref]$null, [ref]$parseErrors)
+            if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          }
       - run: npx tsc --noEmit
       - run: npm run build
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - name: Build the tracker sidecar
         run: node scripts/build-tracker.mjs
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features cloud-publisher -- -D warnings
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features cloud-publisher --bin cloud-publisher
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
