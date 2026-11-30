@@ -5,6 +5,7 @@ $updater = Join-Path $PSScriptRoot 'update-windows.ps1'
 $windowsPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 
 if ($TransactionFixture) {
+    Set-StrictMode -Version Latest
     # Exercise the deployed file/journal helpers under Windows PowerShell 5.1.
     # The scheduler calls and filesystem security checks are mocked on fixture paths.
     $ast = [Management.Automation.Language.Parser]::ParseFile($updater, [ref]$null, [ref]$null)
@@ -48,11 +49,13 @@ if ($TransactionFixture) {
 
     $taskName = 'Fixture publisher task'
     $taskScript = 'publisher.ps1'
+    $files = @($taskScript)
     $publisherApp = Join-Path $directory 'cloud-publisher.exe'
     $watchArguments = 'watch "{0}"' -f (Join-Path $directory 'publisher.local.json')
     $arguments = '-File "{0}"'
     $powershell = $windowsPowerShell
     $wrapper = Join-Path $directory $taskScript
+    $legacy = Join-Path $backup $taskScript
     $script:action = @{ Execute = $powershell; Argument = ($arguments -f $wrapper) }
     $script:trigger = $null
     $script:settings = $null
@@ -84,7 +87,28 @@ if ($TransactionFixture) {
             throw 'Publisher rollback did not restore the legacy logon-only action.'
         }
         Write-Output 'Windows Publisher task migration and legacy rollback verified with scheduler fixtures.'
+
+        $null = New-Item -ItemType Directory -Path $backup
+        [IO.File]::Copy($wrapper, $legacy)
+        Set-State 'cloud-update-pending.json' @{ backup = $backupName; replacing = $false; wasDisabled = $true }
+        Restore-IncompleteUpdate
+        if ((Test-Path -LiteralPath $pending) -or $script:stopped -ne 1 -or $script:started -ne 1) {
+            throw 'Recovery before payload replacement touched the disabled Publisher.'
+        }
+
+        [IO.File]::WriteAllText($wrapper, "# GameVaultPublisherTask: watch`r`n")
+        $null = Set-PublisherSchedule
+        Set-State 'cloud-update-pending.json' @{ backup = $backupName; replacing = $true; wasDisabled = $true }
+        Restore-IncompleteUpdate
+        if ([IO.File]::ReadAllText($wrapper) -cne '# Legacy publisher wrapper' -or
+            (Test-Path -LiteralPath $pending) -or $script:stopped -ne 2 -or $script:started -ne 1 -or
+            $script:action.Execute -ne $powershell -or -not $script:trigger.AtLogOn -or -not $script:settings.Disable) {
+            throw 'Recovery after payload replacement did not restore the disabled legacy Publisher.'
+        }
+        Write-Output 'Interrupted migration preserves a disabled legacy Publisher.'
     } finally {
+        if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy }
+        if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup }
         if (Test-Path -LiteralPath $wrapper) { Remove-Item -LiteralPath $wrapper }
     }
     return

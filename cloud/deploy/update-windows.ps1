@@ -224,8 +224,10 @@ function Get-State([string]$Name) {
 
 function Stop-CloudTask {
     $existing = Get-ScheduledTask -TaskName $taskName -TaskPath '\'
-    $null = Disable-ScheduledTask -InputObject $existing
-    Stop-ScheduledTask -InputObject $existing
+    if ($existing.State -ne 'Disabled') {
+        $null = Disable-ScheduledTask -InputObject $existing
+        Stop-ScheduledTask -InputObject $existing
+    }
     for ($i = 0; $i -lt 20; $i++) {
         if ((Get-ScheduledTask -TaskName $taskName -TaskPath '\').State -ne 'Running') {
             if ($Role -eq 'Agent') { return }
@@ -318,7 +320,11 @@ function Restore-IncompleteUpdate {
             Stop-CloudTask
             Install-Payload (Get-BackupPath $journal.backup)
         }
-        Start-CloudTask $false
+        if ($null -ne $journal.PSObject.Properties['wasDisabled'] -and $journal.wasDisabled) {
+            if ($journal.replacing) { $null = Set-PublisherSchedule }
+        } else {
+            Start-CloudTask $false
+        }
     }
     Remove-Item -LiteralPath (Join-Path $directory 'cloud-update-pending.json')
 }
@@ -332,7 +338,10 @@ try {
     if ($null -ne (Get-State 'cloud-update-pending.json')) {
         throw 'Use -Recover to finish the interrupted update first.'
     }
-    if ($task.State -eq 'Disabled') { throw 'Enable the existing task before updating it.' }
+    $wasDisabled = (Get-ScheduledTask -TaskName $taskName -TaskPath '\').State -eq 'Disabled'
+    if ($wasDisabled -and ($Role -ne 'Publisher' -or -not $legacyAction -or $Rollback)) {
+        throw 'Enable the existing task before updating it.'
+    }
     $state = Get-State 'cloud-update.json'
     if ($null -eq $state) { $state = @{ current = ''; highest = ''; backup = ''; previous = '' } }
     $highest = $state.highest
@@ -364,10 +373,12 @@ try {
         [IO.File]::Copy($path, (Join-Path $backup $name))
         Set-AgentOwner (Join-Path $backup $name)
     }
-    Set-State 'cloud-update-pending.json' @{ backup = $backupName; replacing = $false }
+    $journal = @{ backup = $backupName; replacing = $false; wasDisabled = $wasDisabled }
+    Set-State 'cloud-update-pending.json' $journal
     try {
         Stop-CloudTask
-        Set-State 'cloud-update-pending.json' @{ backup = $backupName; replacing = $true }
+        $journal.replacing = $true
+        Set-State 'cloud-update-pending.json' $journal
         Install-Payload $source
         Start-CloudTask (-not $Rollback)
         Set-State 'cloud-update.json' @{
