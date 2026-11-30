@@ -1,6 +1,7 @@
 *
 !Dockerfile
 !config.mjs
+!launch.mjs
 !library.mjs
 !network.mjs
 !server.mjs

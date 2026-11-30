@@ -19,6 +19,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(windows)]
+mod remote_launch;
+
 const ROUTE: &str = "/v1/agent/library";
 const COVER_LIMIT: usize = 96 * 1024;
 const MAX_GAMES: usize = 1000;
@@ -32,6 +35,8 @@ struct Config {
     origin: String,
     publisher_token: String,
     data_directory: Option<PathBuf>,
+    #[serde(default)]
+    remote_launch: bool,
 }
 
 #[derive(Serialize)]
@@ -65,6 +70,7 @@ struct Receipt {
     missing_covers: Vec<String>,
 }
 
+#[derive(Clone)]
 struct Publisher {
     origin: Url,
     client: Client,
@@ -185,7 +191,11 @@ impl Publisher {
     }
 
     #[cfg(windows)]
-    fn watch(&self, config_path: &Path) -> ! {
+    fn watch(&self, config_path: &Path, directory: PathBuf, remote_launch: bool) -> ! {
+        if remote_launch {
+            let publisher = self.clone();
+            thread::spawn(move || remote_launch::watch(&publisher, &directory));
+        }
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if self.request::<Revision>(Method::GET, ROUTE, None).is_ok() {
@@ -532,11 +542,12 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), String> 
                 serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                     .map_err(|_| "Invalid Cloud publisher configuration.")?;
             let directory = data_directory(config.data_directory.clone())?;
+            let remote_launch = config.remote_launch;
             let publisher = Publisher::new(config)?;
             match command.to_str() {
                 Some("sync") => sync(&publisher, &directory),
                 #[cfg(windows)]
-                Some("watch") => publisher.watch(Path::new(config_path)),
+                Some("watch") => publisher.watch(Path::new(config_path), directory, remote_launch),
                 _ => Ok(()),
             }
         }
@@ -551,6 +562,26 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), String> 
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    #[cfg(windows)]
+    fn remote_launch_requires_explicit_publisher_opt_in() {
+        let mut config = serde_json::json!({
+            "origin": "https://gamevault.example.com",
+            "publisherToken": "fixture"
+        });
+        assert!(
+            !serde_json::from_value::<Config>(config.clone())
+                .unwrap()
+                .remote_launch
+        );
+        config["remoteLaunch"] = serde_json::Value::Bool(true);
+        assert!(
+            serde_json::from_value::<Config>(config)
+                .unwrap()
+                .remote_launch
+        );
+    }
 
     #[test]
     fn manual_entries_reuse_saved_identity_and_only_publish_metadata() {

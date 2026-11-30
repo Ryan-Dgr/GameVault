@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { probeSunshine, wakePC } from './network.mjs';
 import { coverLimit, coverPattern, openLibrary, snapshotLimit } from './library.mjs';
+import { actionID, remoteLaunch } from './launch.mjs';
 
 const heartbeatFreshMs = 30_000;
 const actionCooldownMs = 30_000;
 const shutdownExpiresMs = 20_000;
 const replayMs = 120_000;
-const actionID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const digest = value => createHash('sha256').update(value).digest();
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -24,6 +24,8 @@ const routes = new Map([
   ['/v1/agent/heartbeat', ['agent', 'POST']],
   ['/v1/library', ['operator', 'GET, POST']],
   ['/v1/agent/library', ['publisher', 'GET, PUT']],
+  ['/v1/launch', ['operator', 'GET, POST, DELETE']],
+  ['/v1/agent/launch', ['publisher', 'GET, POST']],
 ]);
 
 export function cloudServer(config, {
@@ -49,7 +51,9 @@ export function cloudServer(config, {
   let heartbeat = -Infinity;
   let agentRun;
   let shutdownUntil = -Infinity;
+  let lastShutdown = -Infinity;
   let lastAction = -Infinity;
+  let lastWake;
   let probeResult;
   let probeUntil = -Infinity;
   let probing;
@@ -59,6 +63,12 @@ export function cloudServer(config, {
   let publisherUntil = -Infinity;
   let refresh;
   const completedRefreshes = new Map();
+  const launch = config.library?.remoteLaunch && library && remoteLaunch({
+    deviceId: config.library.deviceId, installed: library.installed, now, sunshine,
+    agentOnline: () => now() - heartbeat < heartbeatFreshMs,
+    shutdownPending: () => now() - lastShutdown < actionCooldownMs,
+    wake: id => now() - lastAction < actionCooldownMs && lastWake ? lastWake : power('wake', `launch:${id}`),
+  });
 
   function refreshStatus() {
     if (refresh && now() >= refresh.until && refresh.state === 'pending') refresh.state = 'expired';
@@ -148,6 +158,7 @@ export function cloudServer(config, {
     }
     const previous = receipts.get(id);
     if (previous) return previous.action === action ? previous.result : [409, { error: 'keyConflict' }];
+    if (action === 'shutdown' && launch && launch.busy()) return [409, { error: 'deviceBusy' }];
     if (time - lastAction < actionCooldownMs) return [429, { error: 'powerCooldown' }];
     const online = time - heartbeat < heartbeatFreshMs;
     if (action === 'shutdown' && !online) return [409, { error: 'agentUnreachable' }];
@@ -156,11 +167,14 @@ export function cloudServer(config, {
     lastAction = time;
     let result;
     if (action === 'shutdown') {
+      lastWake = undefined;
+      lastShutdown = time;
       shutdownUntil = time + shutdownExpiresMs;
       result = [202, { result: 'shutdownQueued' }];
     } else {
       result = Promise.resolve().then(wake).catch(() => false).then(sent => sent
         ? [202, { result: 'wakeSent' }] : [503, { error: 'wakeFailed' }]);
+      lastWake = result;
     }
     receipts.set(id, { time, action, result });
     return result;
@@ -194,7 +208,8 @@ export function cloudServer(config, {
       const cover = coverPattern.test(operatorHash) || coverPattern.test(publisherHash);
       const snapshot = request.method === 'PUT' && request.url === '/v1/agent/library';
       const coverUpload = request.method === 'PUT' && coverPattern.test(publisherHash);
-      if (request.headers['transfer-encoding'] || (!snapshot && !coverUpload &&
+      const launchRequest = request.method === 'POST' && request.url === '/v1/launch';
+      if (request.headers['transfer-encoding'] || (!snapshot && !coverUpload && !launchRequest &&
           (request.headers['content-length'] !== undefined && request.headers['content-length'] !== '0'))) {
         return rejectBody(400, 'unexpectedBody');
       }
@@ -225,6 +240,35 @@ export function cloudServer(config, {
       if (!methods.split(', ').includes(request.method)) {
         response.setHeader('Allow', methods);
         return send(405, { error: 'methodNotAllowed' });
+      }
+      if (request.url === '/v1/launch' || request.url === '/v1/agent/launch') {
+        if (!config.library?.remoteLaunch) return rejectBody(404, 'launchDisabled');
+        if (!launch) return rejectBody(503, 'libraryUnavailable');
+        let result;
+        if (role === 'publisher') {
+          result = await launch.publisher(request.method, request.headers, response);
+        } else {
+          let payload;
+          if (launchRequest) {
+            const length = Number(request.headers['content-length']);
+            if (request.headers['content-type'] !== 'application/json') return rejectBody(415, 'invalidContentType');
+            if (!Number.isSafeInteger(length) || length < 1) return rejectBody(400, 'invalidLength');
+            if (length > 8192) return rejectBody(413, 'bodyTooLarge');
+            if (readingBodies >= 4) return rejectBody(503, 'serverBusy');
+            readingBodies++;
+            try {
+              payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readBody(request, length)));
+            } catch {
+              return rejectBody(400, 'invalidBody');
+            } finally {
+              readingBodies--;
+            }
+          }
+          result = await launch.operator(request.method, request.headers['gamevault-launch-id'],
+            request.headers['gamevault-launch-epoch'], payload);
+        }
+        if (result && !response.destroyed) return send(...result);
+        return;
       }
       if (cover || request.url === '/v1/library' || request.url === '/v1/agent/library') {
         if (!config.library) return rejectBody(404, 'libraryDisabled');
@@ -294,6 +338,7 @@ export function cloudServer(config, {
           agentOnline: now() - heartbeat < heartbeatFreshMs,
           sunshine: reachable ? 'reachable' : 'unreachable',
           moonlightHost: config.sunshineHost,
+          ...(launch ? { launchEpoch: launch.launchEpoch() } : {}),
         });
       }
       const id = request.headers['idempotency-key'];
@@ -310,6 +355,7 @@ export function cloudServer(config, {
   server.maxConnections = 32;
   server.maxRequestsPerSocket = 16;
   server.setTimeout(8000, socket => socket.destroy());
+  if (launch) server.on('close', launch.close);
   if (library) server.on('close', () => library.close());
   return server;
 }

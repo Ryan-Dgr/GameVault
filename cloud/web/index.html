@@ -87,6 +87,17 @@
   <dialog id="game-detail" aria-labelledby="detail-title">
     <div class="dialog-heading"><h2 id="detail-title"></h2><button id="close-detail" type="button">Close</button></div>
     <div id="detail-body" class="detail-body"></div>
+    <div class="actions"><button class="primary" id="play-game" type="button" hidden>Play</button></div>
+  </dialog>
+  <dialog id="launch-dialog" aria-labelledby="launch-title">
+    <h2 id="launch-title"></h2>
+    <p id="launch-message" role="status"></p>
+    <p id="launch-connect" hidden>Open Moonlight, select <code id="launch-host"></code> and start <strong>Desktop</strong>. If the PC is missing, add this address in Moonlight and pair it with Sunshine.</p>
+    <div class="actions">
+      <button id="launch-cancel" type="button">Cancel launch</button>
+      <button class="primary" id="launch-connected" type="button" hidden>I’m connected</button>
+      <button id="launch-close" type="button" hidden>Close</button>
+    </div>
   </dialog>
   <dialog id="shutdown-confirm" aria-labelledby="shutdown-title">
     <h2 id="shutdown-title">Shut down the gaming PC?</h2>

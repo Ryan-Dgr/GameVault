@@ -15,7 +15,7 @@
 | `updates.rs`, `self_update.rs` | Local game metadata/original launcher actions; separate signed app updater |
 | `artwork.rs` | Bounded image validation, Steam CDN, local Epic identity matching and cache |
 
-The helper shares plain session/database modules, starts no UI runtime and never launches shell/game commands. Only the UI backend can launch validated saved targets. Synchronous work uses `spawn_blocking` rather than blocking Tauri's async executor.
+The tracking helper shares session and database modules and starts no UI runtime. The desktop backend and opted-in interactive publisher share validated game launch handling. Synchronous desktop work uses `spawn_blocking` to keep Tauri's async executor responsive.
 
 ## React organization
 
@@ -32,6 +32,8 @@ Cloud settings call `src-tauri/src/cloud.rs` through fixed Tauri commands. The R
 `cloud/windows/agent.ps1` connects outbound from the Windows SYSTEM startup task and can receive one fixed shutdown action bound to the current worker. A separate, interactive task runs the windowless `cloud-publisher.exe` as the gaming user. It syncs once at sign-in and then waits on the existing publisher route for explicit dashboard Refresh requests. It reuses desktop game detection and artwork normalization without starting a WebView. It publishes a metadata allowlist and bounded cover thumbnails using its own credential. `cloud/library.mjs` stores the device's last-known catalog and content-addressed covers in a dedicated SQLite mount.
 
 The browser dashboard in `cloud/web` is served by the same loopback server behind private Tailscale Serve. It holds the operator credential in memory and uses the shared status and power API. See the [installation guide](CLOUD-INSTALL.md), [upgrade procedure](CLOUD-UPGRADE.md), and [Cloud contract](CLOUD-CONTRACT.md).
+
+`cloud/launch.mjs` coordinates optional remote Play. It holds launch receipts in memory, uses existing Wake-on-LAN and Sunshine checks, and issues a short-lived dispatch grant to the enrolled interactive publisher. The publisher uses its existing outbound HTTPS origin, verifies the Windows console and resolves the exact game against the installed library. The SYSTEM task handles shutdown independently. After dispatch the operator opens a direct Sunshine Desktop stream in Moonlight.
 
 ## Five Rust concepts compared with TypeScript
 
