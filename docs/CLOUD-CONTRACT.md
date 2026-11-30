@@ -26,6 +26,7 @@ The one-way catalog uses the existing Steam, Epic and manual detection paths. Th
 | Route | Credential | Purpose |
 | --- | --- | --- |
 | `GET /v1/library` | Operator | Read persisted `schemaVersion`, `deviceId`, `revision`, `updatedAt` and `games`. |
+| `POST /v1/library` | Operator | Request a sync from the available interactive publisher. Empty body. Returns 202 with a refresh `id`, 409 when unavailable, or 429 during cooldown. |
 | `GET /v1/agent/library` | Publisher | Read the current `revision`. Zero means the device has yet to publish. |
 | `PUT /v1/agent/library` | Publisher | Submit an `application/json` snapshot with a fixed Content-Length. On success, get `revision` and `missingCovers`. |
 | `PUT /v1/agent/library/covers/<sha256>` | Publisher | Upload a referenced baseline JPEG as `image/jpeg` with a fixed Content-Length. |
@@ -33,7 +34,11 @@ The one-way catalog uses the existing Steam, Epic and manual detection paths. Th
 
 A snapshot specifies `schemaVersion: 1`, the enrolled `deviceId`, the current `revision + 1`, `completePlatforms`, and an array of entries. Each entry carries its exact stored `gameId`, `name`, `platform` (`steam`, `epic` or `manual`), `installed` boolean and `cover` (a lowercase SHA-256 digest or null). Unknown fields are ignored. Requests are capped at 1.5 MB for metadata and 96 KiB per JPEG. The catalog holds up to 1,000 entries.
 
-An unchanged snapshot or identical retry returns the existing revision and any covers still needed. Older, skipped or conflicting revisions receive 409. The next scheduled pass checks the latest server revision and converges after an interrupted upload or server rollback. The operator catalog uses null for covers whose bytes have yet to arrive. Catalog changes and cover pruning are committed together, and each validated cover is committed separately. The result stays available from SQLite across server restarts and PC outages.
+An unchanged snapshot or identical retry returns the existing revision and any covers still needed. Older, skipped or conflicting revisions receive 409. The next sign-in or requested pass checks the latest server revision and converges after an interrupted upload or server rollback. The operator catalog uses null for covers whose bytes have yet to arrive. Catalog changes and cover pruning are committed together, and each validated cover is committed separately. The result stays available from SQLite across server restarts and PC outages.
+
+After the sign-in sync, the publisher makes an authenticated long poll on `GET /v1/agent/library` with a process-scoped UUID v4 in `GameVault-Publisher-Run`. The response is `{"command":null}` after up to 25 seconds of idle time or `{"command":"<refresh-id>"}` for one sync. The publisher acknowledges the command on the same route using that ID in `GameVault-Library-Refresh` and `started` in `GameVault-Library-Result`. The server replies `{"started":true}` for an active command. The next poll can report the same ID with `complete` or `failed`. Older calls without a run header still return the revision. The operator can check a request by adding `GameVault-Library-Refresh` to `GET /v1/library` to read `{"result":"pending|complete|failed|expired"}` instead of the catalog.
+
+The server holds one in-memory refresh at a time and returns the same ID for concurrent requests. Delivery is bound to the waiting publisher process and expires after eight seconds without acknowledgment or four minutes after acknowledgment. The publisher bounds each scan to 210 seconds. A request is never replayed or saved for a later sign-in. A 30-second cooldown bounds repeated requests. Automatic dashboard reads fetch the cached catalog and do not request new scans.
 
 Games missing from a complete platform scan become uninstalled. Absences in an incomplete scan preserve last-known entries while still accepting positively detected games. Older uninstalled entries may be discarded to make room. A manual game's installation status reflects its saved executable. The catalog is scoped by device, and cloud synchronization leaves the original desktop catalog and session history in place.
 

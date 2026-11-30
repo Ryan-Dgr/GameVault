@@ -149,6 +149,14 @@ Download the manifest, signature and Windows ZIP for the version, then invoke th
     -ApprovedVersion cloud-v1.0.0 -ReleaseDirectory 'C:\CloudUpdates\cloud-v1.0.0'
 ```
 
-The updater verifies the exact ZIP and allows only the three expected filenames. It backs up the selected role's files, preserves its task and credential configuration, and restores the prior files if activation fails. The Agent must stay running after restart. The Publisher runs its installed configuration check offline before the task restarts, so a temporary Cloud outage does not force a rollback. Confirm the Agent heartbeat and Publisher sync afterward from the private dashboard.
+The updater verifies the exact ZIP and allows only the three expected filenames. It backs up the selected role's files, preserves credentials and the task principal, and restores the prior files if activation fails. The Agent must stay running after restart. The Publisher runs its installed configuration check offline before the task restarts, so a temporary Cloud outage does not force a rollback. Confirm the Agent heartbeat and Publisher sync afterward from the private dashboard.
+
+### Migrate the five-minute Publisher task
+
+1. Update the Cloud server to the approved release that includes on-demand sync, following the signed Linux update procedure above. Keep the existing configuration and catalog mount.
+2. As the gaming user, verify the matching release's `update-windows.ps1` against its signed manifest as described above and replace the installed Publisher updater with that verified copy. Run the **Publisher** update command with the matching version and release directory. Keep the existing `publisher.local.json` and pinned certificate. The updater replaces the repeating trigger with a single sign-in trigger, sets the task to run the windowless executable directly, and starts it in the current session.
+3. In Task Scheduler, confirm that **GameVault Cloud Publisher** has one sign-in trigger and runs `cloud-publisher.exe`. After the initial pass, click **Refresh** on the private dashboard and wait for the completion message. Sign out of Windows or turn off the PC and refresh again to confirm that the cached library is still visible.
+
+The separate SYSTEM shutdown agent can remain on its installed version. If you roll back the Publisher to a pre-migration build, the updater restores the legacy one-shot action with a sign-in-only trigger. Dashboard-triggered sync resumes when the updated Publisher is reinstalled.
 
 Use the same installed updater with `-Role Agent -Recover` or `-Role Publisher -Recover` after an interruption. Use the role with `-Rollback` to switch back to the recorded local backup. Preserve both role directories and their backups, and keep a protected backup of the existing JSON configs as part of host recovery.

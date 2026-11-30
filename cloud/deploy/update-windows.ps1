@@ -156,6 +156,9 @@ if ($Role -eq 'Agent') {
     $taskSid = $identity.User.Value
     $trustedSids += $taskSid
     $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}"'
+    $publisherApp = Join-Path $directory 'cloud-publisher.exe'
+    $publisherConfig = Join-Path $directory 'publisher.local.json'
+    $watchArguments = 'watch "{0}"' -f $publisherConfig
 }
 
 function Assert-ProtectedItem([string]$Path) {
@@ -189,10 +192,13 @@ for ($item = [IO.DirectoryInfo]::new($directory); $null -ne $item; $item = $item
 }
 Assert-ProtectedItem $directory
 $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+$legacyAction = $task.Actions[0].Execute -eq $powershell -and
+    $task.Actions[0].Arguments -eq ($arguments -f (Join-Path $directory $taskScript))
+$watchAction = $Role -eq 'Publisher' -and $task.Actions[0].Execute -eq $publisherApp -and
+    $task.Actions[0].Arguments -eq $watchArguments
 if (@($task.Actions).Count -ne 1 -or
     (Resolve-Sid $task.Principal.UserId) -ne $taskSid -or
-    $task.Actions[0].Execute -ne $powershell -or
-    $task.Actions[0].Arguments -ne ($arguments -f (Join-Path $directory $taskScript)) -or
+    (-not $legacyAction -and -not $watchAction) -or
     ($Role -eq 'Publisher' -and ($task.Principal.RunLevel -ne 'Limited' -or $task.Principal.LogonType -ne 'Interactive'))) {
     throw 'Existing scheduled task does not match the supported installation.'
 }
@@ -237,20 +243,46 @@ function Stop-CloudTask {
     throw 'The Cloud task did not stop.'
 }
 
+function Set-PublisherSchedule {
+    $script = Join-Path $directory $taskScript
+    $watch = [bool](Select-String -LiteralPath $script -Pattern '^# GameVaultPublisherTask: watch$' -CaseSensitive -Quiet)
+    $existing = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+    if ($watch) {
+        $action = New-ScheduledTaskAction -Execute $publisherApp -Argument $watchArguments
+        $limit = [TimeSpan]::Zero
+    } elseif ($existing.Actions[0].Execute -eq $publisherApp) {
+        # Rolling back across the migration retains a logon-only task.
+        $action = New-ScheduledTaskAction -Execute $powershell -Argument ($arguments -f $script)
+        $limit = New-TimeSpan -Minutes 4
+    } else {
+        return $false
+    }
+    $logon = New-ScheduledTaskTrigger -AtLogOn -User $existing.Principal.UserId
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit $limit `
+        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Disable
+    $null = Set-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $logon -Settings $settings
+    return $watch
+}
+
 function Start-CloudTask([bool]$CheckPublisher) {
-    if ($Role -eq 'Publisher' -and $CheckPublisher) {
-        $app = Join-Path $directory 'cloud-publisher.exe'
-        $config = Join-Path $directory 'publisher.local.json'
-        Assert-ProtectedItem $config
-        & $app self-check $config
-        if ($LASTEXITCODE) { throw 'Installed publisher failed its offline configuration check.' }
+    $watch = $false
+    if ($Role -eq 'Publisher') {
+        if ($CheckPublisher) {
+            Assert-ProtectedItem $publisherConfig
+            $check = Start-Process -FilePath $publisherApp -ArgumentList ('self-check "{0}"' -f $publisherConfig) `
+                -WindowStyle Hidden -Wait -PassThru
+            try {
+                if ($check.ExitCode) { throw 'Installed publisher failed its offline configuration check.' }
+            } finally { $check.Dispose() }
+        }
+        $watch = Set-PublisherSchedule
     }
     $null = Enable-ScheduledTask -TaskName $taskName -TaskPath '\'
     Start-ScheduledTask -TaskName $taskName -TaskPath '\'
-    if ($Role -eq 'Agent') {
+    if ($Role -eq 'Agent' -or $watch) {
         Start-Sleep -Seconds 5
         if ((Get-ScheduledTask -TaskName $taskName -TaskPath '\').State -ne 'Running') {
-            throw 'The shutdown agent did not stay running.'
+            throw "The Cloud $Role task did not stay running."
         }
     }
 }

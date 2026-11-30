@@ -29,9 +29,10 @@ class ApiError extends Error {
   }
 }
 
-async function api(current, path, { method = 'GET', id } = {}) {
+async function api(current, path, { method = 'GET', id, libraryRefresh } = {}) {
   const headers = { Authorization: `Bearer ${current.token}` };
   if (id) headers['Idempotency-Key'] = id;
+  if (libraryRefresh) headers['GameVault-Library-Refresh'] = libraryRefresh;
   const response = await fetch(path, {
     method, headers, credentials: 'omit', redirect: 'error', cache: 'no-store',
     signal: AbortSignal.any([current.abort.signal, AbortSignal.timeout(12_000)]),
@@ -55,7 +56,8 @@ function signOut(reason = '', focus = true) {
   confirm.close();
   grid.replaceChildren();
   byId('detail-body').replaceChildren();
-  for (const id of ['detail-title', 'synced', 'library-count', 'library-message', 'status-message', 'power-message']) {
+  for (const id of ['detail-title', 'synced', 'library-count', 'library-message', 'library-refresh-message',
+    'status-message', 'power-message']) {
     message(id);
   }
   message('device-name', 'Gaming PC');
@@ -105,10 +107,12 @@ async function readStatus(current) {
 }
 
 async function readLibrary(current) {
+  const read = (current.libraryRead ?? 0) + 1;
+  current.libraryRead = read;
   try {
     const response = await api(current, '/v1/library');
     const raw = await response.text();
-    if (session !== current) return;
+    if (session !== current || read !== current.libraryRead) return;
     if (current.catalogJson !== raw) {
       const catalog = JSON.parse(raw);
       if (catalog.schemaVersion !== 1) throw new Error('Unsupported library version');
@@ -140,7 +144,7 @@ async function readLibrary(current) {
     }
     message('library-message', current.catalog.updatedAt ? '' : 'Waiting for the first library sync.');
   } catch (error) {
-    if (session !== current) return;
+    if (session !== current || read !== current.libraryRead) return;
     message('library-message', error.status === 404 ?
       'Library sync has not been configured on this server.' : 'Could not refresh the library. Showing the last available catalog.');
   }
@@ -159,8 +163,48 @@ async function syncDashboard(current, includeStatus = true) {
   } finally {
     if (session === current) {
       current.refreshing = false;
-      refresh.disabled = false;
+      refresh.disabled = Boolean(current.libraryRefresh);
       updatePower(current);
+    }
+  }
+}
+
+async function requestLibraryRefresh(current) {
+  if (current.libraryRefresh) return;
+  current.libraryRefresh = true;
+  refresh.disabled = true;
+  message('library-refresh-message', 'Requesting a library sync…');
+  void syncDashboard(current);
+  try {
+    const { id } = await (await api(current, '/v1/library', { method: 'POST' })).json();
+    if (session !== current) return;
+    message('library-refresh-message', 'Waiting for the gaming PC to finish syncing…');
+    const deadline = Date.now() + 250_000;
+    while (session === current && Date.now() < deadline) {
+      const { result } = await (await api(current, '/v1/library', { libraryRefresh: id })).json();
+      if (session !== current) return;
+      if (result === 'complete') {
+        await readLibrary(current);
+        if (session === current) message('library-refresh-message', 'Gaming PC library sync complete.');
+        return;
+      }
+      if (result !== 'pending') break;
+      await new Promise(resolve => setTimeout(resolve, 2_500));
+    }
+    if (session === current) message('library-refresh-message', 'The library sync did not finish. Showing the cached library.');
+  } catch (error) {
+    if (session !== current) return;
+    const text = {
+      publisherUnavailable: 'The gaming PC library publisher is unavailable. Showing the cached library.',
+      libraryCooldown: 'The gaming PC was just asked to sync. Try again shortly.',
+      libraryDisabled: '',
+    };
+    message('library-refresh-message', text[error.message] ??
+      'Could not request a library sync. Showing the cached library.');
+  } finally {
+    if (session === current) {
+      current.libraryRefresh = false;
+      refresh.disabled = current.refreshing;
     }
   }
 }
@@ -356,7 +400,7 @@ form.addEventListener('submit', async event => {
 });
 
 byId('sign-out').addEventListener('click', () => signOut());
-refresh.addEventListener('click', () => { if (session) syncDashboard(session); });
+refresh.addEventListener('click', () => { if (session) requestLibraryRefresh(session); });
 wake.addEventListener('click', () => power('wake'));
 shutdown.addEventListener('click', () => confirm.showModal());
 byId('confirm-shutdown').addEventListener('click', () => { confirm.close(); power('shutdown'); });

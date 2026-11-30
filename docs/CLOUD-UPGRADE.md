@@ -22,7 +22,7 @@ Use the verified feature-branch revision on Ubuntu and on the Windows build mach
 
 Run these steps as the Windows account that owns the GameVault library and uses Steam and Epic. The scheduled publisher needs that account's profile and Steam registry. The existing Phase 1 startup agent continues to handle shutdown at the sign-in screen, independently of library sync.
 
-1. Build the one-shot Windows publisher from the verified revision. From the repository root in PowerShell, use the same Windows x64 Rust toolchain as GameVault Desktop.
+1. Build the Windows publisher from the verified revision. From the repository root in PowerShell, use the same Windows x64 Rust toolchain as GameVault Desktop.
 
    ```powershell
    npm ci
@@ -31,7 +31,17 @@ Run these steps as the Windows account that owns the GameVault library and uses 
    cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features cloud-publisher --bin cloud-publisher
    ```
 
-2. Under the gaming account, run `cloud-publisher.exe device-id` to obtain the UUID from that user's existing `device.json`. If the desktop uses a custom absolute `GAMEVAULT_DATA_DIR`, set it in this PowerShell session before running the command and set `dataDirectory` to the same value in the publisher config below. By default the data directory is `%APPDATA%\com.personal.gamevault`.
+2. Under the gaming account, obtain the UUID from that user's existing `device.json`. If the desktop uses a custom absolute `GAMEVAULT_DATA_DIR`, set it in this PowerShell session and use the same value for `dataDirectory` in the publisher config below. The default data directory is `%APPDATA%\com.personal.gamevault`. The windowless publisher writes the UUID to redirected output.
+
+   ```powershell
+   $app = (Resolve-Path .\src-tauri\target\release\cloud-publisher.exe).Path
+   $output = [IO.Path]::GetTempFileName()
+   try {
+       $process = Start-Process -FilePath $app -ArgumentList 'device-id' -RedirectStandardOutput $output -Wait -PassThru
+       if ($process.ExitCode) { throw 'Could not read the GameVault device ID' }
+       Get-Content -LiteralPath $output
+   } finally { Remove-Item -LiteralPath $output }
+   ```
 3. Generate a new publisher token privately with `openssl rand -hex 32` and store it in your password manager. On Ubuntu, edit `/etc/gamevault/cloud.json` to add this property alongside the existing properties, using the actual UUID and new token. Keep mode `0440`, owner `root:10001` and existing tokens. Restart the replacement container so it rereads the config.
 
    ```json
@@ -64,33 +74,30 @@ Run these steps as the Windows account that owns the GameVault library and uses 
    icacls.exe "$publisherDir\*"
    ```
 
-5. Verify that only the gaming user, SYSTEM and Administrators can access these files. Run a one-shot sync and confirm that the games appear after refreshing the dashboard.
+5. Verify that only the gaming user, SYSTEM and Administrators can access these files. A one-shot sync can verify enrollment before registering the task.
 
    ```powershell
-   & (Join-Path $publisherDir 'cloud-publisher.exe') sync $configPath
-   if ($LASTEXITCODE) { throw 'Publisher sync failed' }
+   $app = Join-Path $publisherDir 'cloud-publisher.exe'
+   $process = Start-Process -FilePath $app -ArgumentList ('sync "{0}"' -f $configPath) -Wait -PassThru
+   if ($process.ExitCode) { throw 'Publisher sync failed' }
    ```
 
-6. Register the recurring, limited-privilege task. An interactive task runs at sign-in and every five minutes while the gaming user is signed in, including while Windows is locked or GameVault Desktop is closed. The cloud catalog stays available after sign-out and while the PC is offline.
+6. Register the limited-privilege, interactive task. It runs one sync at sign-in, then waits for dashboard Refresh requests while the user remains signed in. It can respond while Windows is locked or GameVault Desktop is closed.
 
    ```powershell
    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-   $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-   $script = Join-Path $publisherDir 'publisher.ps1'
-   $action = New-ScheduledTaskAction -Execute $powershell -Argument (
-       '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}"' -f $script
-   )
+   $app = Join-Path $publisherDir 'cloud-publisher.exe'
+   $action = New-ScheduledTaskAction -Execute $app -Argument ('watch "{0}"' -f $configPath)
    $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $user
-   $periodic = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-   $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
-       -ExecutionTimeLimit (New-TimeSpan -Minutes 4)
-   Register-ScheduledTask -TaskName 'GameVault Cloud Publisher' -Action $action -Trigger @($atLogon, $periodic) `
+   $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
+       -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+   Register-ScheduledTask -TaskName 'GameVault Cloud Publisher' -Action $action -Trigger $atLogon `
        -Principal $principal -Settings $settings -ErrorAction Stop
    Start-ScheduledTask -TaskName 'GameVault Cloud Publisher'
    ```
 
-   Check **Last Run Result** in Task Scheduler once the publisher exits. The first pass sends game metadata. Missing artwork is fetched and uploaded in batches over later passes. Some games need custom artwork in GameVault Desktop because their launcher has no usable cover source.
+   The task stays **Running** until sign-out or until stopped. In the private dashboard, click **Refresh** after the initial sync and check for **Gaming PC library sync complete**. Missing artwork is fetched and uploaded in bounded batches across syncs.
 7. Verify that adding or removing a game is reflected after a complete scan. To check outage behavior, compare the dashboard while the PC is offline with the previous snapshot. Recheck the existing Wake-on-LAN, shutdown, and Moonlight flow during a planned power test on your hardware.
 
 If the catalog returns HTTP 503 after enrollment, check the container log, the ownership of the catalog mount, and whether the configured UUID matches the stored catalog. Preserve the database while investigating. Phase 1 status and power controls remain available. Restart the container after correcting the catalog issue.

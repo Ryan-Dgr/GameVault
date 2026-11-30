@@ -1,4 +1,4 @@
-//! One-shot publisher for the gaming user's scheduled task. No window or launcher is started.
+//! Library publisher for the gaming user's scheduled task. It does not start the launcher.
 use crate::{
     artwork::{self, ArtworkKind, ArtworkService},
     cloud, device, epic,
@@ -14,8 +14,10 @@ use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use uuid::Uuid;
 
 const ROUTE: &str = "/v1/agent/library";
 const COVER_LIMIT: usize = 96 * 1024;
@@ -102,14 +104,28 @@ impl Publisher {
         route: &str,
         body: Option<(&str, Vec<u8>)>,
     ) -> Result<T, String> {
+        let mut request = self.request_builder(method, route)?;
+        if let Some((content_type, bytes)) = body {
+            request = request.header("Content-Type", content_type).body(bytes);
+        }
+        Self::read_response(request)
+    }
+
+    fn request_builder(
+        &self,
+        method: Method,
+        route: &str,
+    ) -> Result<reqwest::blocking::RequestBuilder, String> {
         let url = self
             .origin
             .join(route)
             .map_err(|_| "Invalid Cloud publisher route.")?;
-        let mut request = self.client.request(method, url).bearer_auth(&self.token);
-        if let Some((content_type, bytes)) = body {
-            request = request.header("Content-Type", content_type).body(bytes);
-        }
+        Ok(self.client.request(method, url).bearer_auth(&self.token))
+    }
+
+    fn read_response<T: DeserializeOwned>(
+        request: reqwest::blocking::RequestBuilder,
+    ) -> Result<T, String> {
         let response = request
             .send()
             .map_err(|_| "Could not reach the Cloud publisher endpoint.")?;
@@ -123,6 +139,154 @@ impl Publisher {
             .ok_or("Could not read the Cloud publisher response.")?;
         serde_json::from_slice(&bytes).map_err(|_| "Invalid Cloud publisher response.".into())
     }
+
+    fn poll(&self, run: &str, finished: Option<&(String, &str)>) -> Result<Option<String>, String> {
+        #[derive(Deserialize)]
+        struct Reply {
+            command: serde_json::Value,
+        }
+
+        let mut request = self
+            .request_builder(Method::GET, ROUTE)?
+            .timeout(Duration::from_secs(35))
+            .header("GameVault-Publisher-Run", run);
+        if let Some((id, result)) = finished {
+            request = request
+                .header("GameVault-Library-Refresh", id)
+                .header("GameVault-Library-Result", *result);
+        }
+        match Self::read_response::<Reply>(request)?.command {
+            serde_json::Value::Null => Ok(None),
+            serde_json::Value::String(id)
+                if Uuid::parse_str(&id)
+                    .is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == id) =>
+            {
+                Ok(Some(id))
+            }
+            _ => Err("Invalid Cloud library refresh command.".into()),
+        }
+    }
+
+    fn acknowledge(&self, run: &str, id: &str) -> Result<(), String> {
+        #[derive(Deserialize)]
+        struct Reply {
+            started: bool,
+        }
+        let request = self
+            .request_builder(Method::GET, ROUTE)?
+            .timeout(Duration::from_secs(3))
+            .header("GameVault-Publisher-Run", run)
+            .header("GameVault-Library-Refresh", id)
+            .header("GameVault-Library-Result", "started");
+        Self::read_response::<Reply>(request)?
+            .started
+            .then_some(())
+            .ok_or_else(|| "Cloud library refresh is no longer available.".into())
+    }
+
+    #[cfg(windows)]
+    fn watch(&self, config_path: &Path) -> ! {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if self.request::<Revision>(Method::GET, ROUTE, None).is_ok() {
+                let _ = sync_worker(config_path);
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_secs(5));
+        }
+        let run = Uuid::new_v4().to_string();
+        let mut finished = None;
+        let mut retry = 5;
+        loop {
+            match self.poll(&run, finished.as_ref()) {
+                Ok(command) => {
+                    retry = 5;
+                    finished = command.and_then(|id| {
+                        self.acknowledge(&run, &id)
+                            .or_else(|_| self.acknowledge(&run, &id))
+                            .ok()?;
+                        let result = if sync_worker(config_path) {
+                            "complete"
+                        } else {
+                            "failed"
+                        };
+                        Some((id, result))
+                    });
+                    if finished.is_none() {
+                        thread::sleep(Duration::from_millis(250));
+                    }
+                }
+                Err(_) => {
+                    thread::sleep(Duration::from_secs(retry));
+                    retry = (retry * 2).min(60);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn sync_worker(config_path: &Path) -> bool {
+    use std::{
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::{Command, Stdio},
+        ptr::null,
+    };
+    use windows_sys::Win32::{
+        Foundation::WAIT_OBJECT_0,
+        System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::WaitForSingleObject,
+        },
+    };
+
+    let job = unsafe { CreateJobObjectW(null(), null()) };
+    if job.is_null() {
+        return false;
+    }
+    // This anonymous, non-inheritable job ends the scan on timeout or watcher exit.
+    let job = unsafe { OwnedHandle::from_raw_handle(job) };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let configured = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    };
+    if configured == 0 {
+        return false;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return false;
+    };
+    let Ok(mut child) = Command::new(executable)
+        .arg("sync")
+        .arg(config_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    }
+    let exited = unsafe { WaitForSingleObject(child.as_raw_handle(), 210_000) } == WAIT_OBJECT_0;
+    drop(job);
+    child.wait().is_ok_and(|status| exited && status.success())
 }
 
 fn bounded_read(reader: impl Read, limit: usize) -> Option<Vec<u8>> {
@@ -274,8 +438,7 @@ fn entry(game: &Game, cover: Option<String>) -> Entry {
     }
 }
 
-fn sync(config: Config, directory: &Path) -> Result<(), String> {
-    let publisher = Publisher::new(config)?;
+fn sync(publisher: &Publisher, directory: &Path) -> Result<(), String> {
     let revision: Revision = publisher.request(Method::GET, ROUTE, None)?;
     let (mut games, complete_platforms) = scan(directory)?;
     if !games.is_empty() {
@@ -358,7 +521,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), String> 
             Ok(())
         }
         [command, config_path]
-            if (command == "sync" || command == "self-check")
+            if (command == "sync" || command == "self-check" || command == "watch")
                 && Path::new(config_path).is_absolute() =>
         {
             let bytes = File::open(config_path)
@@ -369,14 +532,16 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), String> 
                 serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                     .map_err(|_| "Invalid Cloud publisher configuration.")?;
             let directory = data_directory(config.data_directory.clone())?;
-            if command == "sync" {
-                sync(config, &directory)
-            } else {
-                Publisher::new(config).map(|_| ())
+            let publisher = Publisher::new(config)?;
+            match command.to_str() {
+                Some("sync") => sync(&publisher, &directory),
+                #[cfg(windows)]
+                Some("watch") => publisher.watch(Path::new(config_path)),
+                _ => Ok(()),
             }
         }
         _ => Err(
-            "Use device-id, sync <absolute-config-path>, or self-check <absolute-config-path>."
+            "Use device-id, sync, watch, or self-check. Supply an absolute config path except for device-id."
                 .into(),
         ),
     }

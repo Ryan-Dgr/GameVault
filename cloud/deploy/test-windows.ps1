@@ -8,7 +8,8 @@ if ($TransactionFixture) {
     # Exercise the deployed file/journal helpers under Windows PowerShell 5.1.
     # The scheduler calls and filesystem security checks are mocked on fixture paths.
     $ast = [Management.Automation.Language.Parser]::ParseFile($updater, [ref]$null, [ref]$null)
-    $helpers = @('Set-State', 'Get-State', 'Get-BackupPath', 'Install-Payload', 'Restore-IncompleteUpdate')
+    $helpers = @('Set-State', 'Get-State', 'Get-BackupPath', 'Install-Payload', 'Restore-IncompleteUpdate',
+        'Set-PublisherSchedule')
     foreach ($definition in $ast.FindAll({
         param($item)
         $item -is [Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -in $helpers
@@ -43,6 +44,48 @@ if ($TransactionFixture) {
     } finally {
         if (Test-Path -LiteralPath $original) { Remove-Item -LiteralPath $original }
         if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup }
+    }
+
+    $taskName = 'Fixture publisher task'
+    $taskScript = 'publisher.ps1'
+    $publisherApp = Join-Path $directory 'cloud-publisher.exe'
+    $watchArguments = 'watch "{0}"' -f (Join-Path $directory 'publisher.local.json')
+    $arguments = '-File "{0}"'
+    $powershell = $windowsPowerShell
+    $wrapper = Join-Path $directory $taskScript
+    $script:action = @{ Execute = $powershell; Argument = ($arguments -f $wrapper) }
+    $script:trigger = $null
+    $script:settings = $null
+    function Get-ScheduledTask($TaskPath, $TaskName) {
+        @{ Actions = @($script:action); Principal = @{ UserId = 'Fixture user' } }
+    }
+    function New-ScheduledTaskAction($Execute, $Argument) { @{ Execute = $Execute; Argument = $Argument } }
+    function New-ScheduledTaskTrigger([switch]$AtLogOn, $User) { @{ AtLogOn = $AtLogOn; User = $User } }
+    function New-ScheduledTaskSettingsSet($MultipleInstances, $ExecutionTimeLimit,
+        [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, [switch]$Disable) {
+        @{ MultipleInstances = $MultipleInstances; ExecutionTimeLimit = $ExecutionTimeLimit; Disable = $Disable }
+    }
+    function Set-ScheduledTask($TaskName, $TaskPath, $Action, $Trigger, $Settings) {
+        $script:action = $Action
+        $script:trigger = $Trigger
+        $script:settings = $Settings
+    }
+    try {
+        [IO.File]::WriteAllText($wrapper, "# GameVaultPublisherTask: watch`r`n")
+        if (-not (Set-PublisherSchedule) -or $script:action.Execute -ne $publisherApp -or
+            $script:action.Argument -cne $watchArguments -or -not $script:trigger.AtLogOn -or
+            $script:trigger.User -cne 'Fixture user' -or $script:settings.ExecutionTimeLimit -ne [TimeSpan]::Zero -or
+            $script:settings.MultipleInstances -ne 'IgnoreNew' -or -not $script:settings.Disable) {
+            throw 'Publisher migration did not configure the windowless, sign-in-only task.'
+        }
+        [IO.File]::WriteAllText($wrapper, '# Legacy publisher wrapper')
+        if ((Set-PublisherSchedule) -or $script:action.Execute -ne $powershell -or
+            $script:action.Argument -cne ($arguments -f $wrapper) -or -not $script:trigger.AtLogOn) {
+            throw 'Publisher rollback did not restore the legacy logon-only action.'
+        }
+        Write-Output 'Windows Publisher task migration and legacy rollback verified with scheduler fixtures.'
+    } finally {
+        if (Test-Path -LiteralPath $wrapper) { Remove-Item -LiteralPath $wrapper }
     }
     return
 }

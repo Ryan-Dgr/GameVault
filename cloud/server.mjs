@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,7 @@ const routes = new Map([
   ['/v1/power/wake', ['operator', 'POST']],
   ['/v1/power/shutdown', ['operator', 'POST']],
   ['/v1/agent/heartbeat', ['agent', 'POST']],
-  ['/v1/library', ['operator', 'GET']],
+  ['/v1/library', ['operator', 'GET, POST']],
   ['/v1/agent/library', ['publisher', 'GET, PUT']],
 ]);
 
@@ -54,6 +54,81 @@ export function cloudServer(config, {
   let probeUntil = -Infinity;
   let probing;
   const receipts = new Map();
+  let publisherPoll;
+  let publisherRun;
+  let publisherUntil = -Infinity;
+  let refresh;
+  const completedRefreshes = new Map();
+
+  function refreshStatus() {
+    if (refresh && now() >= refresh.until && refresh.state === 'pending') refresh.state = 'expired';
+    return refresh;
+  }
+
+  function queueRefresh() {
+    const current = refreshStatus();
+    if (current?.state === 'pending') return [202, { id: current.id }];
+    if (!publisherPoll && now() >= publisherUntil) return [409, { error: 'publisherUnavailable' }];
+    if (current && now() - current.created < actionCooldownMs) return [429, { error: 'libraryCooldown' }];
+    const created = now();
+    for (const [id, receipt] of completedRefreshes) {
+      if (receipt.until <= created) completedRefreshes.delete(id);
+    }
+    if (current) completedRefreshes.set(current.id, { state: current.state, until: created + replayMs });
+    refresh = { id: randomUUID(), run: publisherRun, created, until: created + 8_000, state: 'pending' };
+    publisherPoll?.deliver();
+    return [202, { id: refresh.id }];
+  }
+
+  function pollPublisher(response, send, headers) {
+    const run = headers['gamevault-publisher-run'];
+    const id = headers['gamevault-library-refresh'];
+    const result = headers['gamevault-library-result'];
+    if (typeof run !== 'string' || !actionID.test(run) ||
+        ((id !== undefined || result !== undefined) &&
+         (typeof id !== 'string' || !actionID.test(id) || !['started', 'complete', 'failed'].includes(result)))) {
+      return send(400, { error: 'invalidPublisherPoll' });
+    }
+    const current = refreshStatus();
+    const ownRefresh = current?.state === 'pending' && current.run === run &&
+      current.delivered && current.id === id;
+    if (result === 'started') {
+      if (!ownRefresh || now() >= current.created + 8_000) return send(409, { error: 'refreshUnavailable' });
+      if (!current.started) {
+        current.started = true;
+        current.until = now() + 240_000;
+      }
+      return send(200, { started: true });
+    }
+    if (publisherPoll) return send(409, { error: 'publisherAlreadyWaiting' });
+    if (ownRefresh && current.started) {
+      current.state = result;
+    }
+    publisherRun = run;
+    publisherUntil = -Infinity;
+    response.setTimeout(30_000);
+    const cleanup = () => {
+      clearTimeout(timer);
+      publisherPoll = undefined;
+      response.off('close', cleanup);
+    };
+    const idle = () => {
+      cleanup();
+      publisherUntil = now() + 3_000;
+      send(200, { command: null });
+    };
+    const deliver = () => {
+      const job = refreshStatus();
+      if (response.destroyed || job?.state !== 'pending' || job.delivered || job.run !== run) return;
+      cleanup();
+      job.delivered = true;
+      send(200, { command: job.id });
+    };
+    const timer = setTimeout(idle, 25_000);
+    response.once('close', cleanup);
+    publisherPoll = { deliver };
+    deliver();
+  }
 
   function sunshine() {
     if (now() < probeUntil) return probeResult;
@@ -182,7 +257,25 @@ export function cloudServer(config, {
             'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
           return response.end(image);
         }
-        return send(200, role === 'publisher' ? library.revision() : library.read());
+        if (role === 'publisher') {
+          if (request.headers['gamevault-publisher-run'] !== undefined) {
+            return pollPublisher(response, send, request.headers);
+          }
+          return send(200, library.revision());
+        }
+        if (request.method === 'POST') {
+          const [status, body] = queueRefresh();
+          return send(status, body);
+        }
+        const id = request.headers['gamevault-library-refresh'];
+        if (id !== undefined) {
+          if (typeof id !== 'string' || !actionID.test(id)) return send(400, { error: 'invalidLibraryRefresh' });
+          const job = refreshStatus();
+          const receipt = completedRefreshes.get(id);
+          return send(200, { result: job?.id === id ? job.state :
+            receipt && now() < receipt.until ? receipt.state : 'expired' });
+        }
+        return send(200, library.read());
       }
       if (request.url === '/v1/agent/heartbeat') {
         const run = request.headers['gamevault-agent-run'];

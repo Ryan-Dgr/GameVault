@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,21 +34,31 @@ const game = { gameId: 'steam:42', name: 'Example', platform: 'steam', installed
 const snapshot = (revision, games, completePlatforms = ['steam', 'epic', 'manual']) =>
   ({ schemaVersion: 1, deviceId, revision, completePlatforms, games });
 
-async function fixture(t, { enrolled = true, brokenMount = false } = {}) {
+async function fixture(t, { enrolled = true, brokenMount = false, now } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'gamevault-cloud-test-'));
   let server;
   let origin;
+  const observed = new EventEmitter();
   async function start() {
     server = cloudServer(enrolled ? config : { ...config, library: undefined }, {
       libraryPath: brokenMount ? join(directory, 'absent', 'library.sqlite') : join(directory, 'library.sqlite'),
-      probe: () => false, wake: () => true, reportLibraryError: () => {},
+      probe: () => false, wake: () => true, reportLibraryError: () => {}, now,
+    });
+    server.on('request', (request, response) => {
+      if (request.headers['gamevault-publisher-run']) {
+        response.once('close', () => observed.emit('pollClosed'));
+        observed.emit('poll');
+      }
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     origin = `http://127.0.0.1:${server.address().port}`;
   }
   async function stop() {
-    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await new Promise((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    });
     server = undefined;
   }
   t.after(async () => {
@@ -56,14 +66,14 @@ async function fixture(t, { enrolled = true, brokenMount = false } = {}) {
     await rm(directory, { force: true, recursive: true });
   });
   await start();
-  function request(route, credential, { method = 'GET', type, body } = {}) {
-    const headers = {};
+  function request(route, credential, { method = 'GET', type, body, headers = {}, signal } = {}) {
+    headers = { ...headers };
     if (credential) headers.Authorization = `Bearer ${credential}`;
     if (type) headers['Content-Type'] = type;
-    return fetch(origin + route, { method, headers, body });
+    return fetch(origin + route, { method, headers, body, signal });
   }
   return {
-    request,
+    request, observed,
     read: async () => (await request(catalog, operatorToken)).json(),
     revision: async () => (await request(publisher, publisherToken)).json(),
     publish: value => request(publisher, publisherToken, {
@@ -87,6 +97,75 @@ async function fixture(t, { enrolled = true, brokenMount = false } = {}) {
     async restart() { await stop(); await start(); },
   };
 }
+
+test('refresh requires an interactive publisher and completes even if the catalog is unchanged', async t => {
+  let clock = 0;
+  const api = await fixture(t, { now: () => clock });
+  const start = credential => api.request(catalog, credential, { method: 'POST' });
+  const run = randomUUID();
+  const poll = (runId, headers = {}, signal) => api.request(publisher, publisherToken, {
+    headers: { 'GameVault-Publisher-Run': runId, ...headers }, signal,
+  });
+  const check = async id => (await api.request(catalog, operatorToken, {
+    headers: { 'GameVault-Library-Refresh': id },
+  })).json();
+  const ack = (runId, id) => poll(runId, {
+    'GameVault-Library-Refresh': id, 'GameVault-Library-Result': 'started',
+  });
+
+  assert.equal((await start()).status, 401);
+  assert.equal((await start(agentToken)).status, 403);
+  assert.equal((await start(publisherToken)).status, 403);
+  assert.equal((await poll('invalid')).status, 400);
+  assert.deepEqual(await api.revision(), { revision: 0 });
+  assert.equal((await start(operatorToken)).status, 409);
+  assert.equal((await api.publish(snapshot(1, [game]))).status, 200);
+  const cached = await api.read();
+
+  const ready = once(api.observed, 'poll');
+  const waiting = poll(run);
+  await ready;
+  assert.deepEqual(await api.read(), cached);
+  assert.equal((await poll(randomUUID())).status, 409);
+  const queued = await start(operatorToken);
+  assert.equal(queued.status, 202);
+  const { id } = await queued.json();
+  assert.deepEqual(await (await waiting).json(), { command: id });
+  assert.deepEqual(await (await start(operatorToken)).json(), { id });
+  assert.equal((await ack(randomUUID(), id)).status, 409);
+  assert.deepEqual(await (await ack(run, id)).json(), { started: true });
+  assert.deepEqual(await (await ack(run, id)).json(), { started: true });
+  assert.equal((await api.publish(snapshot(2, [game]))).status, 200);
+  assert.deepEqual(await api.read(), cached);
+
+  const receipt = { 'GameVault-Library-Refresh': id, 'GameVault-Library-Result': 'complete' };
+  const wrongReady = once(api.observed, 'poll');
+  const wrongAbort = new AbortController();
+  const wrong = assert.rejects(poll(randomUUID(), receipt, wrongAbort.signal), { name: 'AbortError' });
+  await wrongReady;
+  assert.deepEqual(await check(id), { result: 'pending' });
+  const wrongClosed = once(api.observed, 'pollClosed');
+  wrongAbort.abort();
+  await wrong;
+  await wrongClosed;
+
+  const reportReady = once(api.observed, 'poll');
+  const reported = poll(run, receipt);
+  await reportReady;
+  assert.deepEqual(await check(id), { result: 'complete' });
+  assert.equal((await start(operatorToken)).status, 429);
+  clock += 30_000;
+  const next = await (await start(operatorToken)).json();
+  assert.notEqual(next.id, id);
+  assert.deepEqual(await (await reported).json(), { command: next.id });
+  assert.deepEqual(await check(id), { result: 'complete' });
+  clock += 8_000;
+  assert.deepEqual(await check(next.id), { result: 'expired' });
+  assert.equal((await ack(run, next.id)).status, 409);
+  await api.restart();
+  assert.equal((await start(operatorToken)).status, 409);
+  assert.deepEqual(await api.read(), cached);
+});
 
 test('legacy config serves the sign-in shell and keeps Phase 1 operator API compatibility', async t => {
   const { request } = await fixture(t, { enrolled: false });

@@ -1,4 +1,6 @@
 # Run as the gaming user. Keep this task separate from the SYSTEM shutdown agent.
+# GameVaultPublisherTask: watch
+# One-shot wrapper for legacy task registrations. The signed updater schedules the EXE directly.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $publisher = Join-Path $PSScriptRoot 'cloud-publisher.exe'
