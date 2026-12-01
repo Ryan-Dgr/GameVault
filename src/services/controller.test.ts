@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { ControllerInput, navigate, startControllerPolling } from "./controller";
+import { ControllerInput, navigate, restoreConsoleFocus, startControllerPolling } from "./controller";
 const pad = (indices: number[] = [], axes = [0, 0]) => ({ buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: indices.includes(i) })), axes });
 it("maps Square or X to a separate, edge-triggered favorite action", () => {
   const input = new ControllerInput();
@@ -46,6 +46,60 @@ it("select is edge triggered and cannot repeatedly launch while held", () => {
   const input = new ControllerInput(); expect(input.read(pad([0]), 0)).toEqual(["select"]);
   expect(input.read(pad([0]), 1000)).toEqual([]); input.read(pad(), 1100);
   expect(input.read(pad([0]), 1200)).toEqual(["select"]);
+});
+it("opens the Console menu on a single Y press and releases before reopening", () => {
+  const input = new ControllerInput();
+  expect(input.read(pad([3]), 0)).toEqual(["menu"]);
+  expect(input.read(pad([3]), 800)).toEqual([]);
+  expect(input.read(pad(), 850)).toEqual([]);
+  expect(input.read(pad([3]), 900)).toEqual(["menu"]);
+});
+it("keeps controller navigation inside the open confirmation dialog", () => {
+  let active: object;
+  const button = (y: number) => ({
+    getBoundingClientRect: () => ({ x: 0, y, width: 100, height: 40 }),
+    closest: () => null,
+    matches: () => false,
+    focus() { active = this; },
+    scrollIntoView: vi.fn(),
+  });
+  const libraryGame = button(100);
+  const cancel = button(50);
+  const confirm = button(150);
+  active = cancel;
+  vi.stubGlobal("document", {
+    get activeElement() { return active; },
+    querySelector: (selector: string) => ({
+      querySelectorAll: () => selector === "dialog[open]" ? [cancel, confirm] : [libraryGame],
+    }),
+  });
+  try {
+    navigate("down", true);
+    expect(active).toBe(confirm);
+    navigate("up", true);
+    expect(active).toBe(cancel);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("restores focus to the game after fullscreen returns, with a fallback for an empty library", () => {
+  const button = (gameFocus = "") => ({
+    dataset: { gameFocus }, focus: vi.fn(), scrollIntoView: vi.fn(),
+  });
+  const otherGame = button("cover-steam:1");
+  const exitedGame = button("cover-epic:2");
+  const menu = button();
+  const content = {
+    querySelector: () => null,
+    querySelectorAll: () => [otherGame, exitedGame],
+  } as unknown as HTMLElement;
+  const menuButton = menu as unknown as HTMLButtonElement;
+  restoreConsoleFocus(content, menuButton, "epic:2");
+  expect(exitedGame.focus).toHaveBeenCalledOnce();
+  expect(exitedGame.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  expect(otherGame.focus).not.toHaveBeenCalled();
+  restoreConsoleFocus(null, menuButton, "epic:2");
+  expect(menu.focus).toHaveBeenCalledOnce();
 });
 it("D-pad repeats only after the initial delay and interval", () => {
   const input = new ControllerInput(); expect(input.read(pad([15]), 0)).toEqual(["right"]);

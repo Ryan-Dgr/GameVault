@@ -25,9 +25,10 @@ type Props = {
   launcherAvailable?: boolean;
   notice?: { text: string; error: boolean };
   children?: ReactNode;
+  consoleMode?: boolean;
 };
 
-export function GameDetail({ game, busy, launching, favorite, preferencesReady, onFavorite, onClose, from, onLaunch, onRemove, onStats, info, activity, activityState, launcherAvailable, notice, children }: Props) {
+export function GameDetail({ game, busy, launching, favorite, preferencesReady, onFavorite, onClose, from, onLaunch, onRemove, onStats, info, activity, activityState, launcherAvailable, notice, children, consoleMode }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [launcherError, setLauncherError] = useState("");
   const [opening, setOpening] = useState(false);
@@ -50,13 +51,13 @@ export function GameDetail({ game, busy, launching, favorite, preferencesReady, 
         <div className="action-row">
           <PlayButton disabled={busy} launching={launching} onClick={onLaunch} />
           <button className="secondary-button icon-button" disabled={!preferencesReady} onClick={onFavorite} aria-label={favorite ? "Remove favorite" : "Add favorite"} aria-pressed={favorite}><Star size={17} fill={favorite ? "currentColor" : "none"} /></button>
-          {platform !== "manual" && <button className="secondary-button" disabled={opening || !launcherAvailable} title={!launcherAvailable ? "Launcher not detected" : undefined} onClick={() => void openLauncher()}><ExternalLink size={16} /> Open {platform === "steam" ? "Steam" : "Epic"}</button>}
+          {!consoleMode && platform !== "manual" && <button className="secondary-button" disabled={opening || !launcherAvailable} title={!launcherAvailable ? "Launcher not detected" : undefined} onClick={() => void openLauncher()}><ExternalLink size={16} /> Open {platform === "steam" ? "Steam" : "Epic"}</button>}
         </div>
         <LaunchFeedback notice={notice} />
         {launcherError && <LaunchFeedback notice={{ text: launcherError, error: true }} />}
       </div>
     </header>
-    <div className="detail-grid">
+    {!consoleMode && <div className="detail-grid">
       <section className="settings-section">
         <h2>Game information</h2>
         <dl className="metric-list">
@@ -79,6 +80,6 @@ export function GameDetail({ game, busy, launching, favorite, preferencesReady, 
         <dl className="metric-list"><dt>Last played</dt><dd>{activity ? date(activity.lastPlayed) : activityState}</dd><dt>Recorded playtime</dt><dd>{activity ? duration(activity.seconds) : "—"}</dd><dt>Recorded sessions</dt><dd>{activity?.sessions ?? "—"}</dd></dl>
         <button className="secondary-button" onClick={onStats}><ChartColumn size={16} /> View statistics</button>
       </section>
-    </div>
+    </div>}
   </section>;
 }

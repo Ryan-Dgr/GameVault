@@ -1,4 +1,4 @@
-export type ControllerAction = "up" | "down" | "left" | "right" | "select" | "back" | "favorite" | "previous" | "next";
+export type ControllerAction = "up" | "down" | "left" | "right" | "select" | "back" | "favorite" | "previous" | "next" | "menu";
 export type PadSnapshot = { buttons: readonly { pressed: boolean }[]; axes: readonly number[] };
 export class ControllerInput {
   private held = new Map<ControllerAction, number>();
@@ -10,7 +10,7 @@ export class ControllerInput {
     const states: Record<ControllerAction, boolean> = {
       up: pressed(12) || (pad.axes[1] ?? 0) < -0.55, down: pressed(13) || (pad.axes[1] ?? 0) > 0.55,
       left: pressed(14) || (pad.axes[0] ?? 0) < -0.55, right: pressed(15) || (pad.axes[0] ?? 0) > 0.55,
-      select: pressed(0), back: pressed(1), favorite: pressed(2), previous: pressed(4), next: pressed(5),
+      select: pressed(0), back: pressed(1), favorite: pressed(2), previous: pressed(4), next: pressed(5), menu: pressed(3),
     };
     const actions: ControllerAction[] = [];
     for (const action of Object.keys(states) as ControllerAction[]) {
@@ -39,6 +39,15 @@ export function startControllerPolling(poll: () => number | undefined) {
   };
   wake();
   return { wake, stop() { stopped = true; clearTimeout(timer); } };
+}
+
+export function restoreConsoleFocus(content: HTMLElement | null, menu: HTMLButtonElement | null, gameId?: string) {
+  const games = [...(content?.querySelectorAll<HTMLButtonElement>(".game-select") ?? [])];
+  const target = content?.querySelector<HTMLButtonElement>(".detail-hero .play-button:enabled")
+    ?? games.find(game => game.dataset.gameFocus === `cover-${gameId}`)
+    ?? games[0] ?? menu;
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest" });
 }
 
 export function navigate(direction: "up" | "down" | "left" | "right", controller = false) {

@@ -256,6 +256,18 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--accent); }
 @media (max-width: 530px) {
   .game-grid, .fullscreen .game-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.console-mode { font-size: clamp(1.05rem, 1.65vw, 1.45rem); --workspace-inline: clamp(1.25rem, 4vw, 4rem); }
+.console-mode .controller-hints span,
+.console-mode .nav-item,
+.console-mode .game-select small { font-size: .9em; }
+.console-mode .game-select strong { font-size: 1.05em; }
+.console-mode :is(.nav-item, .controller-button, .primary-button, .secondary-button, .text-button) { min-height: 2.85rem; }
+.console-mode .game-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 22%)), 1fr)); gap: 1.5rem; }
+.console-mode :is(button, a, summary):focus { outline: 3px solid var(--accent); outline-offset: 4px; }
+.console-menu { width: min(calc(100% - 3rem), 32rem); padding: 1.5rem; }
+.console-menu p { margin-block: .6rem 1rem; }
+.console-menu-actions { display: grid; gap: .75rem; }
+.console-menu-actions button { min-height: 3rem; justify-content: center; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

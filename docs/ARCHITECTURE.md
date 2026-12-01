@@ -35,6 +35,8 @@ The browser dashboard in `cloud/web` is served by the same loopback server behin
 
 `cloud/launch.mjs` coordinates optional remote Play. It holds launch receipts in memory, uses existing Wake-on-LAN and Sunshine checks, and issues a short-lived dispatch grant to the enrolled interactive publisher. The publisher uses its existing outbound HTTPS origin, verifies the Windows console and resolves the exact game against the installed library. The SYSTEM task handles shutdown independently. After dispatch the operator opens a direct Sunshine Desktop stream in Moonlight.
 
+The [GameVault Console entry](CONSOLE-MODE.md) starts Desktop with `--console-mode` in the gaming user's Windows session. `console.rs` and `console/windows.rs` reuse local game dispatch and process matching, observe one launch at a time, and restore the fullscreen window after exit. The Windows worker handles the XInput shortcut while the WebView is minimized. Sunshine manages the stream independently of the detached GameVault process.
+
 ## Five Rust concepts compared with TypeScript
 
 1. **Enums carrying data:** `Game::Steam`, `Epic`, `Manual` resemble a TypeScript discriminated union. Rust's exhaustive `match` requires every variant. Serde preserves that tagged representation across IPC. `ProcessMatch` explicitly separates exact-file and directory matching.

@@ -155,6 +155,8 @@ mod bindings_tests {
             crate::cloud::CloudStatus::decl(),
             crate::cloud::CloudPowerAction::decl(),
             crate::cloud::CloudPowerResult::decl(),
+            crate::console::ConsoleState::decl(),
+            crate::console::GameAction::decl(),
         ];
         format!(
             "// Generated from Rust models.rs. Run cargo test export_frontend_types -- --ignored.\n{}\n",

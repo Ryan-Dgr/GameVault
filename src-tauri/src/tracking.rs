@@ -17,7 +17,7 @@ const DETECTION_WINDOW: Duration = Duration::from_secs(120);
 const LAUNCHER_DETECTION_CAP: Duration = Duration::from_secs(600);
 const END_GRACE_SECONDS: u64 = 12;
 const MAX_SESSION_SECONDS: u64 = 24 * 60 * 60;
-type ProcessKey = (u32, u64);
+pub(crate) type ProcessKey = (u32, u64);
 
 fn ignored_executable(path: &Path) -> bool {
     let name = path
@@ -72,7 +72,7 @@ pub fn matches(matcher: &ProcessMatch, path: &Path) -> bool {
     }
 }
 
-fn launcher_name(platform: &str) -> Option<&'static str> {
+pub(crate) fn launcher_name(platform: &str) -> Option<&'static str> {
     match platform {
         "steam" => Some("steam.exe"),
         "epic" => Some("EpicGamesLauncher.exe"),
@@ -81,14 +81,14 @@ fn launcher_name(platform: &str) -> Option<&'static str> {
 }
 
 // Takes an elapsed monotonic duration so tests can advance the clock without sleeping.
-fn detection_expired(elapsed: Duration, launcher_running: bool) -> bool {
+pub(crate) fn detection_expired(elapsed: Duration, launcher_running: bool) -> bool {
     elapsed >= LAUNCHER_DETECTION_CAP || (elapsed >= DETECTION_WINDOW && !launcher_running)
 }
-fn refresh(system: &mut System) {
+pub(crate) fn refresh(system: &mut System) {
     let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
 }
-fn candidate_keys(
+pub(crate) fn candidate_keys(
     system: &System,
     matcher: &ProcessMatch,
     excluded: &HashSet<ProcessKey>,

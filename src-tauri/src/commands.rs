@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tauri::State;
+use tauri::{Manager, State};
 
 #[derive(Default)]
 pub struct LibraryLock(Mutex<()>, Mutex<HashMap<String, Game>>, AtomicBool);
@@ -186,7 +186,12 @@ pub async fn launch_game(
     let handle = app.clone();
     let mut operation = state.claim_operation()?;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        low_ram::launch(&handle, &data, &game, &preferences)
+        let console = handle.state::<crate::console::Console>();
+        if console.enabled() {
+            console.launch(&handle, &game, &preferences)
+        } else {
+            low_ram::launch(&handle, &data, &game, &preferences)
+        }
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -230,17 +235,32 @@ pub fn get_preferences(
 pub fn save_preferences(
     app: tauri::AppHandle,
     state: State<'_, LibraryLock>,
-    mut preferences: Preferences,
+    preferences: Preferences,
+    previous: Preferences,
 ) -> Result<(), String> {
+    let _guard = state.0.lock().map_err(|_| "Library lock unavailable")?;
+    let path = app_file(&app, "preferences.json")?;
+    let parent = path.parent().ok_or("Preferences directory unavailable")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(parent.join("preferences.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    // Preserve corrupt preference data rather than silently replacing it.
+    let mut preferences = persistence::merge_preferences(
+        persistence::load_preferences(&path)?,
+        previous,
+        preferences,
+    );
     if preferences.favorites.len() > 10_000
         || preferences.favorites.iter().any(|id| id.len() > 1024)
     {
         return Err("Too many favorites or an invalid game identifier".into());
     }
-    let _guard = state.0.lock().map_err(|_| "Library lock unavailable")?;
-    let path = app_file(&app, "preferences.json")?;
-    // Preserve corrupt preference data rather than silently replacing it.
-    persistence::load_preferences(&path)?;
     if !(1..=10).contains(&preferences.sample_interval_secs) {
         return Err("Sampling interval must be 1–10 seconds".into());
     }
