@@ -269,7 +269,7 @@ export default function App() {
         {pages.map(([key, label, Icon]) => <button key={key} className="nav-item" aria-current={page === key ? "page" : undefined} onClick={() => goTo(key)} title={label}><Icon size={18} /><span>{label}</span></button>)}
       </nav>
       <div className="sidebar-bottom">
-        {consoleMode ? <button ref={consoleMenuButton} className="controller-button" onClick={() => setConsoleMenu(true)} aria-haspopup="dialog">
+        {consoleMode ? <button ref={consoleMenuButton} className="controller-button" onClick={() => setConsoleMenu(true)} aria-label="Console menu" aria-haspopup="dialog">
           <Gamepad2 size={18} /><span>Console menu</span>
         </button> : <button className="controller-button" onClick={() => void toggleFullscreen()} title={fullscreen ? "Windowed (F11)" : "Controller view (F11)"} aria-pressed={fullscreen}>
           {fullscreen ? <Minimize size={18} /> : <Gamepad2 size={18} />}
