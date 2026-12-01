@@ -3,6 +3,7 @@ mod cloud;
 #[cfg(any(feature = "cloud-publisher", test))]
 pub mod cloud_library;
 mod commands;
+mod console;
 pub mod database;
 pub mod device;
 mod epic;
@@ -21,14 +22,32 @@ mod updates;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let console_mode = cfg!(windows) && std::env::args_os().any(|arg| arg == "--console-mode");
+    #[cfg(windows)]
+    let _console_instance = if console_mode {
+        match console::acquire_instance() {
+            Ok(Some(instance)) => Some(instance),
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("{error}");
+                return;
+            }
+        }
+    } else {
+        None
+    };
     tauri::Builder::default()
+        .manage(console::Console::new(console_mode))
         .manage(commands::LibraryLock::default())
         .manage(low_ram::WindowHandoff::default())
         .manage(artwork::ArtworkService::default())
         .manage(storage::StorageState::default())
         .manage(self_update::UpdaterState::default())
-        .setup(|app| {
+        .setup(move |app| {
             use tauri::Manager;
+            if console_mode && let Some(window) = app.get_webview_window("main") {
+                window.set_fullscreen(true)?;
+            }
             if let Some(directory) = std::env::var_os("GAMEVAULT_DATA_DIR") {
                 let directory = std::path::PathBuf::from(directory);
                 if !directory.is_absolute() {
@@ -52,6 +71,9 @@ pub fn run() {
             commands::add_manual_game,
             commands::remove_manual_game,
             commands::launch_game,
+            console::console_state,
+            console::console_game_action,
+            console::console_shutdown,
             commands::get_preferences,
             commands::save_preferences,
             commands::get_artwork,

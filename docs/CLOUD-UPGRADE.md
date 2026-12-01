@@ -108,6 +108,8 @@ After updating both the server and the Windows Publisher through the signed Clou
 
 On the client, connect to Tailscale, add the gaming PC's Tailscale address in Moonlight and pair with Sunshine. Ensure Sunshine offers a **Desktop** application with no commands configured. In the dashboard, open an installed game and select **Play**. After the launch is accepted, open the paired PC in Moonlight and select **Desktop**. GameVault Desktop is optional on the client. If a wake ends at the Windows sign-in screen or a lock screen, the gaming user must sign in or unlock the physical console before the request expires. [Sunshine configuration](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html)
 
+To browse and switch games entirely inside Moonlight, configure the separate [GameVault Console entry](CONSOLE-MODE.md).
+
 Moonlight Qt on Windows, macOS and Linux also accepts `moonlight stream <paired-host> Desktop` from a local shortcut. The dashboard uses the manual Moonlight handoff because the reviewed Qt and iOS clients lack a supported browser URL handler and Android's native app shortcut is reserved for Android's launcher. Confirm picture and input in Moonlight after connecting. [Qt CLI](https://github.com/moonlight-stream/moonlight-qt/blob/master/app/cli/commandlineparser.cpp) · [Qt browser URI request](https://github.com/moonlight-stream/moonlight-qt/issues/1874) · [iOS URL scheme request](https://github.com/moonlight-stream/moonlight-ios/issues/742) · [Android manifest](https://github.com/moonlight-stream/moonlight-android/blob/master/app/src/main/AndroidManifest.xml)
 
 ## Roll back

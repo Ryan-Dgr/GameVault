@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ControllerInput, navigate, startControllerPolling } from "../services/controller";
 
-export function useController(enabled: boolean, onBack: () => void, onTab: (step: number) => void, onFavorite: (id: string) => void) {
+export function useController(enabled: boolean, onBack: () => void, onTab: (step: number) => void, onFavorite: (id: string) => void, onMenu?: () => void) {
   const [status, setStatus] = useState("Controller navigation is disabled.");
-  const callbacks = useRef({ onBack, onTab, onFavorite });
-  callbacks.current = { onBack, onTab, onFavorite };
+  const callbacks = useRef({ onBack, onTab, onFavorite, onMenu });
+  callbacks.current = { onBack, onTab, onFavorite, onMenu };
 
   useEffect(() => {
     if (!enabled) { setStatus("Controller navigation is disabled."); return; }
@@ -76,7 +76,7 @@ export function useController(enabled: boolean, onBack: () => void, onTab: (step
         resume = false;
         return 50;
       }
-      if (actions.length) root.classList.add("controller-navigation");
+      if (actions.some(action => action !== "menu" || callbacks.current.onMenu)) root.classList.add("controller-navigation");
       for (const action of actions) {
         if (action === "up" || action === "down" || action === "left" || action === "right") {
           navigate(action, true);
@@ -94,6 +94,8 @@ export function useController(enabled: boolean, onBack: () => void, onTab: (step
           if (!document.querySelector("dialog[open]") && game?.dataset.favoriteGame) {
             callbacks.current.onFavorite(game.dataset.favoriteGame);
           }
+        } else if (action === "menu") {
+          if (!document.querySelector("dialog[open]")) callbacks.current.onMenu?.();
         } else if (!document.querySelector("dialog[open]")) {
           callbacks.current.onTab(action === "next" ? 1 : -1);
         }

@@ -1,5 +1,6 @@
-use crate::models::Game;
+use crate::models::{Game, Preferences};
 use std::{
+    collections::HashSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -60,6 +61,54 @@ pub fn load_preferences(path: &Path) -> Result<crate::models::Preferences, Strin
         Err(e) => Err(format!("Could not read preferences: {e}")),
     }
 }
+
+pub fn merge_preferences(
+    mut current: Preferences,
+    previous: Preferences,
+    next: Preferences,
+) -> Preferences {
+    if previous.favorites != next.favorites {
+        let before: HashSet<_> = previous.favorites.iter().collect();
+        let after: HashSet<_> = next.favorites.iter().collect();
+        current
+            .favorites
+            .retain(|id| !before.contains(id) || after.contains(id));
+        current
+            .favorites
+            .extend(after.difference(&before).map(|id| (*id).clone()));
+    }
+
+    fn changed<T: PartialEq>(current: T, previous: T, next: T) -> T {
+        if previous == next { current } else { next }
+    }
+    Preferences {
+        favorites: current.favorites,
+        platform: changed(current.platform, previous.platform, next.platform),
+        sort: changed(current.sort, previous.sort, next.sort),
+        launch_mode: changed(current.launch_mode, previous.launch_mode, next.launch_mode),
+        telemetry_enabled: changed(
+            current.telemetry_enabled,
+            previous.telemetry_enabled,
+            next.telemetry_enabled,
+        ),
+        sample_interval_secs: changed(
+            current.sample_interval_secs,
+            previous.sample_interval_secs,
+            next.sample_interval_secs,
+        ),
+        controller_enabled: changed(
+            current.controller_enabled,
+            previous.controller_enabled,
+            next.controller_enabled,
+        ),
+        show_tools: changed(current.show_tools, previous.show_tools, next.show_tools),
+        process_matches: changed(
+            current.process_matches,
+            previous.process_matches,
+            next.process_matches,
+        ),
+    }
+}
 pub fn validate_executable(path: &str) -> Result<PathBuf, String> {
     let path = Path::new(path);
     if !path.is_absolute() {
@@ -80,6 +129,32 @@ pub fn validate_executable(path: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_console_favorites_and_desktop_settings_are_preserved() {
+        let original = Preferences {
+            favorites: vec!["manual:old".into()],
+            ..Default::default()
+        };
+        let desktop = Preferences {
+            favorites: vec!["manual:old".into(), "steam:other".into()],
+            launch_mode: crate::models::LaunchMode::Strict,
+            ..original.clone()
+        };
+        let console = Preferences {
+            favorites: vec!["epic:new".into()],
+            ..original.clone()
+        };
+        for merged in [
+            merge_preferences(desktop.clone(), original.clone(), console.clone()),
+            merge_preferences(console, original, desktop),
+        ] {
+            assert_eq!(merged.launch_mode, crate::models::LaunchMode::Strict);
+            assert!(merged.favorites.contains(&"steam:other".into()));
+            assert!(merged.favorites.contains(&"epic:new".into()));
+            assert_eq!(merged.favorites.len(), 2);
+        }
+    }
     #[test]
     fn persistence_replaces_and_preserves_corrupt_data() {
         let dir = tempfile::tempdir().unwrap();

@@ -16,3 +16,5 @@ export type Reachability = "reachable" | "unreachable";
 export type CloudStatus = { apiVersion: number, deviceName: string, pc: Reachability, agentOnline: boolean, sunshine: Reachability, moonlightHost: string, };
 export type CloudPowerAction = "wake" | "shutdown";
 export type CloudPowerResult = "wakeSent" | "shutdownQueued";
+export type ConsoleState = { enabled: boolean, revision: number, launchId: number, gameId: string | null, gameName: string | null, running: boolean, menuRequest: number, notice: string | null, };
+export type ConsoleGameAction = "resume" | "close";

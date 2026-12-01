@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, ChartColumn, Download, Gamepad2, LayoutGrid, Minimize, Settings2, Star } from "lucide-react";
 import { AddGameDialog } from "./components/AddGameDialog";
+import { ConsoleMenu } from "./components/ConsoleMenu";
 import { GameDetail } from "./components/GameDetail";
 import { GameOptions } from "./components/GameOptions";
 import { UpdateOffer } from "./components/UpdateOffer";
@@ -12,8 +13,9 @@ import { usePreferences } from "./hooks/usePreferences";
 import { useStatistics } from "./hooks/useStatistics";
 import { useStorage } from "./hooks/useStorage";
 import { useController } from "./hooks/useController";
+import { useConsoleMode } from "./hooks/useConsoleMode";
 import { useCloud } from "./hooks/useCloud";
-import { navigate } from "./services/controller";
+import { navigate, restoreConsoleFocus } from "./services/controller";
 import { LibraryPage } from "./pages/LibraryPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StatsPage } from "./pages/StatsPage";
@@ -21,6 +23,7 @@ import { UpdatesPage } from "./pages/UpdatesPage";
 import { filterAndSort, recentGames } from "./services/collection";
 import { appVersion } from "./services/desktop";
 import { errorMessage, libraryService, type Game } from "./services/library";
+import type { ConsoleState } from "./services/models";
 import "./App.css";
 
 const navigation = [
@@ -32,14 +35,21 @@ const navigation = [
 ] as const;
 type Page = typeof navigation[number][0];
 type LaunchNotice = { id: string; text: string; error: boolean };
+const consoleNavigation = navigation.slice(0, 2);
 
 export default function App() {
+  const { status: consoleStatus, error: consoleError } = useConsoleMode();
+  const consoleMode = consoleStatus?.enabled === true;
+  const pages = consoleMode ? consoleNavigation : navigation;
+  const [consoleMenu, setConsoleMenu] = useState(false);
+  const previousConsole = useRef<ConsoleState>(undefined);
+  const consoleMenuButton = useRef<HTMLButtonElement>(null);
   const { library, loading, error, refresh } = useLibrary();
   const { preferences, ready, error: preferenceError, update, flush } = usePreferences();
   const statistics = useStatistics();
   const refreshStatistics = statistics.refresh;
   const storage = useStorage(library);
-  const appUpdater = useAppUpdater(!!library && isTauri(), flush);
+  const appUpdater = useAppUpdater(!!library && isTauri() && consoleStatus?.enabled === false, flush);
   const [page, setPage] = useState<Page>("library");
   const cloud = useCloud(page === "settings");
   const [fullscreen, setFullscreen] = useState(false);
@@ -58,7 +68,8 @@ export default function App() {
   const fullscreenInFlight = useRef(false);
   const selected = library?.games.find(game => game.id === selectedId);
   const libraryPage = page === "library" || page === "favorites";
-  const games = useMemo(() => filterAndSort(library?.games ?? [], query, preferences, page === "favorites", library?.details, storage.sizes), [library, query, preferences, page, storage.sizes]);
+  const libraryReady = !!library;
+  const games = useMemo(() => filterAndSort(library?.games ?? [], consoleMode ? "" : query, consoleMode ? { ...preferences, platform: "all" } : preferences, page === "favorites", library?.details, storage.sizes), [library, query, preferences, page, storage.sizes, consoleMode]);
   const recent = useMemo(() => recentGames(library, statistics.report, preferences.showTools), [library, statistics.report, preferences.showTools]);
 
   const focusContent = useCallback((selector = ".page-heading h1") => {
@@ -75,6 +86,39 @@ export default function App() {
     if (next === "stats") void refreshStatistics(true);
     if (moveFocus) focusContent();
   }, [focusContent, refreshStatistics]);
+  const focusConsoleGame = useCallback((gameId?: string) => {
+    requestAnimationFrame(() => restoreConsoleFocus(main.current, consoleMenuButton.current, gameId));
+  }, []);
+  const returnToConsoleLibrary = () => {
+    setConsoleMenu(false);
+    goTo("library", false);
+    focusConsoleGame(consoleStatus?.gameId ?? undefined);
+  };
+  const dismissConsoleMenu = () => {
+    setConsoleMenu(false);
+    requestAnimationFrame(() => {
+      if (!document.querySelector("dialog[open]")) consoleMenuButton.current?.focus();
+    });
+  };
+
+  useEffect(() => {
+    if (!consoleMode || !libraryReady) return;
+    focusConsoleGame();
+  }, [consoleMode, libraryReady, focusConsoleGame]);
+  useEffect(() => {
+    const previous = previousConsole.current;
+    previousConsole.current = consoleStatus;
+    if (!consoleStatus?.enabled) return;
+    setFullscreen(true);
+    if (consoleStatus.gameId && consoleStatus.menuRequest !== (previous?.menuRequest ?? 0)) {
+      setConsoleMenu(true);
+    }
+    if (previous?.gameId && !consoleStatus.gameId) {
+      setConsoleMenu(false);
+      setLaunchNotice(undefined);
+      focusConsoleGame(previous.gameId);
+    }
+  }, [consoleStatus, focusConsoleGame]);
   const openDetail = (game: Game, opener: string) => {
     detailOpener.current = opener;
     setSelectedId(game.id);
@@ -108,7 +152,7 @@ export default function App() {
     favorites: p.favorites.includes(id) ? p.favorites.filter(value => value !== id) : [...p.favorites, id],
   }));
   const toggleFullscreen = useCallback(async () => {
-    if (fullscreenInFlight.current || launchInFlight.current) return;
+    if (consoleMode || fullscreenInFlight.current || launchInFlight.current) return;
     fullscreenInFlight.current = true;
     try {
       if (!isTauri()) throw new Error("Fullscreen window controls require the desktop app.");
@@ -127,21 +171,27 @@ export default function App() {
     } finally {
       fullscreenInFlight.current = false;
     }
-  }, [focusContent]);
+  }, [consoleMode, focusContent]);
   const back = useCallback(() => {
     const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (dialog) dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
     else if (selectedId) closeDetail();
+    else if (consoleMode && page === "favorites") {
+      goTo("library", false);
+      focusConsoleGame();
+    }
+    else if (consoleMode) setConsoleMenu(true);
     else if (fullscreen) void toggleFullscreen();
     else goTo("library");
-  }, [selectedId, closeDetail, fullscreen, toggleFullscreen, goTo]);
+  }, [selectedId, closeDetail, consoleMode, page, focusConsoleGame, fullscreen, toggleFullscreen, goTo]);
   const changeTab = useCallback((step: number) => {
-    const current = navigation.findIndex(([key]) => key === page);
-    goTo(navigation[(current + step + navigation.length) % navigation.length][0]);
-  }, [page, goTo]);
-  const controllerStatus = useController(preferences.controllerEnabled && ready, back, changeTab, id => {
+    const current = pages.findIndex(([key]) => key === page);
+    goTo(pages[(current + step + pages.length) % pages.length][0], !consoleMode);
+    if (consoleMode) focusConsoleGame();
+  }, [page, pages, consoleMode, goTo, focusConsoleGame]);
+  const controllerStatus = useController(consoleMode || (preferences.controllerEnabled && ready), back, changeTab, id => {
     if (ready) favorite(id);
-  });
+  }, consoleMode ? () => setConsoleMenu(true) : undefined);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -149,7 +199,7 @@ export default function App() {
       if (event.key === "F11" && !dialogOpen) {
         event.preventDefault();
         if (!event.repeat) void toggleFullscreen();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !dialogOpen) {
+      } else if (!consoleMode && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !dialogOpen) {
         event.preventDefault();
         if (!libraryPage || selectedId) goTo(libraryPage ? page : "library", false);
         requestAnimationFrame(() => { search.current?.focus(); search.current?.select(); });
@@ -164,10 +214,10 @@ export default function App() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [back, fullscreen, toggleFullscreen, goTo, libraryPage, page, selectedId]);
+  }, [back, consoleMode, fullscreen, toggleFullscreen, goTo, libraryPage, page, selectedId]);
 
   const launch = async (game: Game) => {
-    if (launchInFlight.current || fullscreenInFlight.current || removing || !ready) return;
+    if (consoleStatus?.gameId || launchInFlight.current || fullscreenInFlight.current || removing || !ready) return;
     launchInFlight.current = true;
     setLaunching(game.id);
     setLaunchNotice(undefined);
@@ -177,11 +227,11 @@ export default function App() {
       const outcome = await libraryService.launch(game.id);
       closing = outcome.willClose;
       if (outcome.leftFullscreen) setFullscreen(false);
-      setLaunchNotice({ id: game.id, text: outcome.message, error: false });
+      if (!consoleMode) setLaunchNotice({ id: game.id, text: outcome.message, error: false });
       if (outcome.tracking && !closing) void refreshStatistics(true);
     } catch (error) {
       setLaunchNotice({ id: game.id, text: errorMessage(error), error: true });
-      if (fullscreen && isTauri()) {
+      if (!consoleMode && fullscreen && isTauri()) {
         await getCurrentWindow().isFullscreen().then(setFullscreen).catch(() => {});
       }
     } finally {
@@ -209,20 +259,22 @@ export default function App() {
     }
   };
 
-  return <div className={`app-shell ${fullscreen ? "fullscreen" : ""}`}>
+  return <div className={`app-shell ${fullscreen ? "fullscreen" : ""} ${consoleMode ? "console-mode" : ""}`}>
     <a className="skip-link" href="#content">Skip to content</a>
     <aside className="sidebar">
       <button className="brand" aria-label="GameVault library" onClick={() => goTo("library")}>
         <span className="brand-mark"><Gamepad2 size={19} /></span><span>GameVault</span>
       </button>
       <nav aria-label="Main navigation">
-        {navigation.map(([key, label, Icon]) => <button key={key} className="nav-item" aria-current={page === key ? "page" : undefined} onClick={() => goTo(key)} title={label}><Icon size={18} /><span>{label}</span></button>)}
+        {pages.map(([key, label, Icon]) => <button key={key} className="nav-item" aria-current={page === key ? "page" : undefined} onClick={() => goTo(key)} title={label}><Icon size={18} /><span>{label}</span></button>)}
       </nav>
       <div className="sidebar-bottom">
-        <button className="controller-button" onClick={() => void toggleFullscreen()} title={fullscreen ? "Windowed (F11)" : "Controller view (F11)"} aria-pressed={fullscreen}>
+        {consoleMode ? <button ref={consoleMenuButton} className="controller-button" onClick={() => setConsoleMenu(true)} aria-label="Console menu" aria-haspopup="dialog">
+          <Gamepad2 size={18} /><span>Console menu</span>
+        </button> : <button className="controller-button" onClick={() => void toggleFullscreen()} title={fullscreen ? "Windowed (F11)" : "Controller view (F11)"} aria-pressed={fullscreen}>
           {fullscreen ? <Minimize size={18} /> : <Gamepad2 size={18} />}
           <span>{fullscreen ? "Windowed" : "Controller view"}</span>
-        </button>
+        </button>}
         <div className="library-status"><span><i className={library ? "online" : ""} />{library ? "Local library" : "Library"}</span><span>v{appVersion}</span></div>
       </div>
     </aside>
@@ -234,14 +286,17 @@ export default function App() {
         }} />
       </section>}
       <main id="content" ref={main} tabIndex={-1}>
-        {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> Controller view <span>D-pad to move · A / Cross to select · X / Square to favorite · B / Circle to go back · F11 for windowed</span></p>}
-        {(error || preferenceError || storage.error || windowError) && <div className="message error-message" role="alert">
-          <AlertCircle size={18} /><span>{error || preferenceError || storage.error || windowError}</span>
+        {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> {consoleMode ? "Console Mode" : "Controller view"} <span>D-pad to move · A / Cross to select · X / Square to favorite · B / Circle to go back · {consoleMode ? "Y / Triangle for menu · Hold both sticks to return from a game" : "F11 for windowed"}</span></p>}
+        {consoleMode && (consoleStatus.notice || consoleStatus.gameId) && <p className="message" role="status">
+          {consoleStatus.notice ?? (consoleStatus.running ? `${consoleStatus.gameName} is running. Open Console menu to resume or switch.` : `Waiting for ${consoleStatus.gameName} to open…`)}
+        </p>}
+        {(error || preferenceError || storage.error || windowError || consoleError) && <div className="message error-message" role="alert">
+          <AlertCircle size={18} /><span>{error || preferenceError || storage.error || windowError || consoleError}</span>
           {error && <button className="text-button" onClick={() => void refresh()}>Retry scan</button>}
         </div>}
         {!!library?.warnings.length && <details className="warnings"><summary>{library.warnings.length} library {library.warnings.length === 1 ? "notice" : "notices"}</summary><ul>{library.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
         {libraryPage && selected ? <GameDetail key={selected.id} game={selected}
-          busy={removing || !!launching || !ready} launching={launching === selected.id}
+          busy={removing || !!launching || !!consoleStatus?.gameId || !ready} launching={launching === selected.id} consoleMode={consoleMode}
           favorite={preferences.favorites.includes(selected.id)} preferencesReady={ready}
           onFavorite={() => favorite(selected.id)} onClose={closeDetail} from={page === "favorites" ? "Favorites" : "Library"}
           onLaunch={() => void launch(selected)} onRemove={() => void remove()} onStats={() => goTo("stats")}
@@ -249,17 +304,19 @@ export default function App() {
           activityState={statistics.loading ? "Loading…" : statistics.error ? "Unavailable" : "No recorded sessions"}
           launcherAvailable={selected.platform === "steam" ? library?.steamFound : library?.epicFound}
           notice={launchNotice?.id === selected.id ? launchNotice : undefined}>
-          <GameOptions game={selected} info={library?.details[selected.id]} size={storage.sizes[selected.id]} busyId={storage.busyId} measure={() => void storage.measure(selected.id)} cancel={storage.cancel} preferences={preferences} ready={ready} update={update} />
+          {!consoleMode && <GameOptions game={selected} info={library?.details[selected.id]} size={storage.sizes[selected.id]} busyId={storage.busyId} measure={() => void storage.measure(selected.id)} cancel={storage.cancel} preferences={preferences} ready={ready} update={update} />}
         </GameDetail> : libraryPage ? <LibraryPage library={library} games={games} recent={page === "library" ? recent : []}
           loading={loading} query={query} setQuery={setQuery} searchRef={search} preferences={preferences}
           preferencesReady={ready} updatePreferences={update} favoritesOnly={page === "favorites"}
           onSelect={openDetail} onAdd={openAdd} onFavorite={favorite} sizes={storage.sizes} onRefresh={() => { void refresh(); void statistics.refresh(); }}
-          onPlay={game => void launch(game)} launching={launching} notice={launchNotice} />
+          onPlay={game => void launch(game)} launching={launching} notice={launchNotice} consoleMode={consoleMode} launchBlocked={!!consoleStatus?.gameId} />
         : page === "settings" ? <SettingsPage library={library} loading={loading} onRefresh={() => void refresh()} preferences={preferences} ready={ready} update={update} controllerStatus={controllerStatus} fullscreen={fullscreen} onControllerView={() => void toggleFullscreen()} cloud={cloud} />
         : page === "stats" ? <StatsPage {...statistics} />
         : <UpdatesPage library={library} refresh={refresh} updater={appUpdater} />}
       </main>
     </div>
     {adding && <AddGameDialog onClose={closeAdd} onAdded={refresh} />}
+    {consoleMode && consoleMenu && <ConsoleMenu status={consoleStatus} onDismiss={dismissConsoleMenu}
+      onLibrary={returnToConsoleLibrary} onSwitch={() => goTo("library", false)} flush={flush} />}
   </div>;
 }

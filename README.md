@@ -2,7 +2,7 @@
 
 Windows 11 game library built with Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS and Lucide. See the [v0.4.4 Windows verification](docs/V0_4_4.md), the [v0.4.1 release notes](docs/V0_4_1.md) and the [v0.4 redesign notes](docs/V0_4.md).
 
-[GameVault Cloud phase 1 installation on Ubuntu and Portainer](docs/CLOUD-INSTALL.md)
+[GameVault Cloud installation on Ubuntu and Portainer](docs/CLOUD-INSTALL.md) · [GameVault Console setup for Sunshine and Moonlight](docs/CONSOLE-MODE.md)
 
 ## Run, build and check
 
@@ -41,6 +41,7 @@ Installer output: `src-tauri\target\release\bundle\nsis`. For an unpackaged rele
 - **Artwork:** Steam CDN/custom covers remain. Fortnite can use its identity-validated installed splash, normalized into app cache for offline reuse. Other Epic games retain manual/fallback artwork without a verified source. No title guessing, authentication-cache scraping or invented keys.
 - **Updates:** local installed versions/builds with date/source; Steam downloads and Epic library actions open the original launcher. Rescan after updating there. Remote availability/progress/queues remain unknown rather than inferred from installation.
 - **Fullscreen/controller:** use the toolbar or F11 to switch window modes. Enable controller navigation in Settings to use a standard controller in either mode while GameVault is focused. D-pad and stick move, A / Cross selects, X / Square toggles the current game's favorite, B / Circle goes back and the shoulder buttons change sections. Moving the mouse or using the keyboard switches away from the controller focus style.
+- **Console Mode:** start GameVault with `--console-mode` on the gaming PC to browse, launch and switch games inside a Sunshine and Moonlight stream. Use the [Console Mode guide](docs/CONSOLE-MODE.md) for the application entry, controller shortcut and Windows session requirements.
 - **GameVault updater:** GameVault checks GitHub Releases once after loading the Library. An available update appears above the current page with **Update now** and **Dismiss**. Use **Updates → Check now** to check manually. Installation requires a click and a verified release signature. [Updater setup](docs/UPDATER.md)
 
 A successful launch request means supported Steam/Epic protocol acceptance or manual process creation, not proof a game reached its menu. GameVault never terminates Steam, Epic or a game to save memory.
@@ -52,6 +53,7 @@ Default: `%APPDATA%\com.personal.gamevault`; actual manual-library path appears 
 ```text
 manual-games.json                 Original format, unchanged
 preferences.json                  Existing fields plus v0.3 options
+preferences.lock                  Coordinates preference writes across Desktop and Console
 preferences.v0.2.backup.json       One-time backup before preferences upgrade
 artwork/                          Existing covers retained
 statistics.sqlite3                Schema v3 for sessions, telemetry samples and size cache
@@ -69,6 +71,6 @@ Set `GAMEVAULT_DATA_DIR` to an **absolute** disposable directory for isolated te
 
 Rust handles platform discovery, launching, persistence and sampling. React handles views, choices and input. Generated TypeScript DTOs and a contract test keep IPC aligned. [Architecture](docs/ARCHITECTURE.md)
 
-The maintained frontend suite has 18 tests. See the [v0.4.1 report](docs/V0_4_1.md) for native tests, benchmark results and the gaming-PC checklist. Benchmark JSON and disposable profiles are local outputs of the scripts.
+See the [v0.4.1 report](docs/V0_4_1.md) for native tests, benchmark results and the gaming-PC checklist. Benchmark JSON and disposable profiles are local outputs of the scripts.
 
 GameVault is available under the [MIT License](LICENSE).

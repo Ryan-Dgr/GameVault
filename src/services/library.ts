@@ -16,6 +16,6 @@ export const libraryService = {
   remove: (id: string) => call<void>("remove_manual_game", { id }),
   launch: (id: string) => call<{ willClose: boolean; tracking: boolean; leftFullscreen: boolean; message: string }>("launch_game", { id }),
   preferences: () => call<Preferences>("get_preferences"),
-  savePreferences: (preferences: Preferences) => call<void>("save_preferences", { preferences }),
+  savePreferences: (preferences: Preferences, previous: Preferences) => call<void>("save_preferences", { preferences, previous }),
 };
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
