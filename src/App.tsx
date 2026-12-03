@@ -286,7 +286,7 @@ export default function App() {
         }} />
       </section>}
       <main id="content" ref={main} tabIndex={-1}>
-        {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> {consoleMode ? "Console Mode" : "Controller view"} <span>D-pad to move · A / Cross to select · X / Square to favorite · B / Circle to go back · {consoleMode ? "Y / Triangle for menu · Hold both sticks to return from a game" : "F11 for windowed"}</span></p>}
+        {fullscreen && <p className="controller-hints"><Gamepad2 size={18} /> {consoleMode ? "Console Mode" : "Controller view"} <span>D-pad to move · A / Cross to select · X / Square to favorite · B / Circle to go back · {consoleMode ? "Right stick to scroll · Y / Triangle for menu · Hold both sticks to return from a game" : "F11 for windowed"}</span></p>}
         {consoleMode && (consoleStatus.notice || consoleStatus.gameId) && <p className="message" role="status">
           {consoleStatus.notice ?? (consoleStatus.running ? `${consoleStatus.gameName} is running. Open Console menu to resume or switch.` : `Waiting for ${consoleStatus.gameName} to open…`)}
         </p>}

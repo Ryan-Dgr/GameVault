@@ -10,7 +10,8 @@ export class ControllerInput {
     const states: Record<ControllerAction, boolean> = {
       up: pressed(12) || (pad.axes[1] ?? 0) < -0.55, down: pressed(13) || (pad.axes[1] ?? 0) > 0.55,
       left: pressed(14) || (pad.axes[0] ?? 0) < -0.55, right: pressed(15) || (pad.axes[0] ?? 0) > 0.55,
-      select: pressed(0), back: pressed(1), favorite: pressed(2), previous: pressed(4), next: pressed(5), menu: pressed(3),
+      select: pressed(0), back: pressed(1), favorite: pressed(2), previous: pressed(4), next: pressed(5),
+      menu: pressed(3) || pressed(8),
     };
     const actions: ControllerAction[] = [];
     for (const action of Object.keys(states) as ControllerAction[]) {
@@ -24,21 +25,65 @@ export class ControllerInput {
   }
 }
 
-export function startControllerPolling(poll: () => number | undefined) {
+export class ControllerScroll {
+  private previous: number | undefined;
+  private surface: HTMLElement | null = null;
+  private remainder = 0;
+
+  reset() {
+    this.previous = undefined;
+    this.surface = null;
+    this.remainder = 0;
+  }
+
+  step(axis: number, now: number) {
+    const deadzone = 0.22;
+    const strength = (Math.min(Math.abs(axis), 1) - deadzone) / (1 - deadzone);
+    if (!(strength > 0)) { this.reset(); return false; }
+
+    const surface = document.querySelector<HTMLElement>("dialog[open]")
+      ?? document.querySelector<HTMLElement>(".console-mode main");
+    if (!surface || (axis < 0 ? surface.scrollTop <= 0 : surface.scrollTop >= surface.scrollHeight - surface.clientHeight)) {
+      this.reset();
+      return false;
+    }
+
+    if (surface !== this.surface) this.reset();
+    const elapsed = this.previous === undefined ? 0 : Math.min(now - this.previous, 50);
+    this.previous = now;
+    this.surface = surface;
+    const pixelsPerMillisecond = 1.2;
+    const distance = this.remainder + Math.sign(axis) * strength * strength * pixelsPerMillisecond * elapsed;
+    const pixels = Math.trunc(distance);
+    this.remainder = distance - pixels;
+    if (pixels) surface.scrollBy({ top: pixels, behavior: "instant" });
+    return true;
+  }
+}
+
+export function startControllerPolling(poll: () => number | "frame" | undefined) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let frame: number | undefined;
   let stopped = false;
+  const cancel = () => {
+    clearTimeout(timer);
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    timer = frame = undefined;
+  };
   const tick = () => {
-    timer = undefined;
+    timer = frame = undefined;
     const delay = poll();
-    if (!stopped && timer === undefined && delay !== undefined) timer = setTimeout(tick, delay);
+    if (stopped || timer !== undefined || frame !== undefined) return;
+    if (delay === "frame") frame = requestAnimationFrame(tick);
+    else if (delay !== undefined) timer = setTimeout(tick, delay);
   };
   const wake = () => {
     if (stopped) return;
-    clearTimeout(timer);
+    cancel();
     timer = setTimeout(tick, 0);
   };
   wake();
-  return { wake, stop() { stopped = true; clearTimeout(timer); } };
+  return { wake, stop() { stopped = true; cancel(); } };
 }
 
 export function restoreConsoleFocus(content: HTMLElement | null, menu: HTMLButtonElement | null, gameId?: string) {

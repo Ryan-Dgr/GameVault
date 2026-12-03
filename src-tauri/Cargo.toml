@@ -1,6 +1,6 @@
 [package]
 name = "gamevault"
-version = "0.5.0"
+version = "0.5.1"
 default-run = "gamevault"
 description = "A local Windows game library and launcher"
 authors = ["Ryan-Dgr"]

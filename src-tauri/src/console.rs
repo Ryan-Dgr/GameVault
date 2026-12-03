@@ -42,6 +42,22 @@ struct Session {
     status: ConsoleState,
     actions: Option<mpsc::SyncSender<GameAction>>,
     shutting_down: bool,
+    exiting: bool,
+}
+
+impl Session {
+    fn prepare_exit(&mut self, confirmed: bool) -> Result<(), String> {
+        if !self.status.enabled || self.shutting_down || self.exiting {
+            return Err("Exit is available from an active GameVault Console.".into());
+        }
+        if self.status.game_id.is_some() && !confirmed {
+            return Err("Confirm before exiting GameVault while a game is active.".into());
+        }
+        self.exiting = true;
+        // Disconnect the observer without requesting any action on the game.
+        self.actions = None;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -76,6 +92,9 @@ impl Console {
         let Ok(mut session) = self.state.lock() else {
             return;
         };
+        if session.exiting {
+            return;
+        }
         change(&mut session);
         session.status.revision += 1;
         let status = session.status.clone();
@@ -110,6 +129,23 @@ pub fn console_state(console: State<'_, Console>) -> Result<ConsoleState, String
 }
 
 #[tauri::command]
+pub fn console_exit(
+    app: tauri::AppHandle,
+    console: State<'_, Console>,
+    library: State<'_, LibraryLock>,
+    confirmed: bool,
+) -> Result<(), String> {
+    let _operation = library.claim_operation()?;
+    console
+        .state
+        .lock()
+        .map_err(|_| "Console state unavailable.")?
+        .prepare_exit(confirmed)?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn console_game_action(
     console: State<'_, Console>,
     action: GameAction,
@@ -122,6 +158,7 @@ pub fn console_game_action(
         .map_err(|_| "Console state unavailable.")?;
     if !session.status.enabled
         || session.shutting_down
+        || session.exiting
         || !session.status.running
         || session.status.launch_id != launch_id
     {
@@ -150,7 +187,7 @@ pub fn console_shutdown(
             .state
             .lock()
             .map_err(|_| "Console state unavailable.")?;
-        if !session.status.enabled || !confirmed || session.shutting_down {
+        if !session.status.enabled || !confirmed || session.shutting_down || session.exiting {
             return Err("Confirm shutdown from an active GameVault Console.".into());
         }
         session.shutting_down = true;
@@ -237,6 +274,47 @@ impl Shortcut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_exit_requires_confirmation_during_game_start_and_play() {
+        for running in [false, true] {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            let mut session = Session {
+                status: ConsoleState {
+                    enabled: true,
+                    game_id: Some("steam:1".into()),
+                    running,
+                    ..Default::default()
+                },
+                actions: Some(sender),
+                ..Default::default()
+            };
+            assert!(session.prepare_exit(false).is_err());
+            assert!(!session.exiting);
+            assert!(matches!(
+                receiver.try_recv(),
+                Err(mpsc::TryRecvError::Empty)
+            ));
+            assert!(session.prepare_exit(true).is_ok());
+            assert!(session.exiting);
+            assert!(matches!(
+                receiver.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected)
+            ));
+        }
+    }
+
+    #[test]
+    fn console_exit_allows_idle_console_only_once() {
+        let mut session = Session::default();
+        assert!(session.prepare_exit(true).is_err());
+        session.status.enabled = true;
+        session.shutting_down = true;
+        assert!(session.prepare_exit(true).is_err());
+        session.shutting_down = false;
+        assert!(session.prepare_exit(false).is_ok());
+        assert!(session.prepare_exit(true).is_err());
+    }
 
     #[test]
     fn match_must_survive_two_scans_and_can_handoff_before_exit_grace() {

@@ -99,7 +99,7 @@ pub(super) fn launch(
             .state
             .lock()
             .map_err(|_| "Console state unavailable.")?;
-        if session.actions.is_some() || session.shutting_down {
+        if session.actions.is_some() || session.shutting_down || session.exiting {
             return Err("Wait for the current game to exit before launching another.".into());
         }
     }
