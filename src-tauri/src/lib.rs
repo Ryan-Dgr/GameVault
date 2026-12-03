@@ -73,6 +73,7 @@ pub fn run() {
             commands::launch_game,
             console::console_state,
             console::console_game_action,
+            console::console_exit,
             console::console_shutdown,
             commands::get_preferences,
             commands::save_preferences,

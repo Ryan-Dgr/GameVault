@@ -8,6 +8,7 @@ export const consoleService = {
   action: (action: ConsoleGameAction, launchId: number, confirmed = false) =>
     call<void>("console_game_action", { action, launchId, confirmed }),
   shutdown: () => call<void>("console_shutdown", { confirmed: true }),
+  exit: (confirmed: boolean) => call<void>("console_exit", { confirmed }),
 };
 
 export function useConsoleMode() {

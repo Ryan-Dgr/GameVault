@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ControllerInput, navigate, startControllerPolling } from "../services/controller";
+import { ControllerInput, ControllerScroll, navigate, startControllerPolling } from "../services/controller";
 
 export function useController(enabled: boolean, onBack: () => void, onTab: (step: number) => void, onFavorite: (id: string) => void, onMenu?: () => void) {
   const [status, setStatus] = useState("Controller navigation is disabled.");
@@ -15,6 +15,7 @@ export function useController(enabled: boolean, onBack: () => void, onTab: (step
 
     const root = document.documentElement;
     let input = new ControllerInput();
+    const scroll = new ControllerScroll();
     let previousPad: string | undefined;
     let resume = false;
     let mousePosition: [number, number] | undefined;
@@ -40,6 +41,7 @@ export function useController(enabled: boolean, onBack: () => void, onTab: (step
     };
     const suspend = (lostForeground = false) => {
       resume ||= lostForeground || previousPad !== undefined;
+      scroll.reset();
       switchToPointerOrKeyboard();
     };
     const polling = startControllerPolling(() => {
@@ -67,9 +69,11 @@ export function useController(enabled: boolean, onBack: () => void, onTab: (step
       const identity = `${pad.index}:${pad.id}`;
       if (identity !== previousPad) {
         input = new ControllerInput();
+        scroll.reset();
         previousPad = identity;
       }
-      const actions = input.read(pad, performance.now());
+      const now = performance.now();
+      const actions = input.read(pad, now);
       report("Standard controller connected. Mouse and keyboard are also available.");
       if (resume) {
         input.suppressHeld();
@@ -100,7 +104,7 @@ export function useController(enabled: boolean, onBack: () => void, onTab: (step
           callbacks.current.onTab(action === "next" ? 1 : -1);
         }
       }
-      return 50;
+      return callbacks.current.onMenu && scroll.step(pad.axes[3] ?? 0, now) ? "frame" : 50;
     });
     const blur = () => { suspend(true); polling.wake(); };
     const visibility = () => {

@@ -3,7 +3,13 @@ import { consoleService } from "../hooks/useConsoleMode";
 import { errorMessage } from "../services/library";
 import type { ConsoleState } from "../services/models";
 
-type Confirmation = "close" | "switch" | "shutdown";
+const confirmations = {
+  close: { label: "Close Game", message: "GameVault will ask the game to close. Save your progress and respond to any in-game prompts." },
+  switch: { label: "Close and Switch", message: "GameVault will ask the game to close. Save your progress and respond to any in-game prompts." },
+  exit: { label: "Exit GameVault", message: "The game may keep running after GameVault closes. To close the game first, cancel and choose Close Game." },
+  shutdown: { label: "Shut Down PC", message: "Windows will shut down and end this Moonlight stream. Save any open work first." },
+};
+type Confirmation = keyof typeof confirmations;
 
 export function ConsoleMenu({ status, onDismiss, onLibrary, onSwitch, flush }: {
   status: ConsoleState;
@@ -42,6 +48,10 @@ export function ConsoleMenu({ status, onDismiss, onLibrary, onSwitch, flush }: {
       if (action === "shutdown") {
         await flush();
         await consoleService.shutdown();
+      } else if (action === "exit") {
+        await flush();
+        await consoleService.exit(confirmation?.action === "exit");
+        return;
       } else {
         await consoleService.action(action === "resume" ? "resume" : "close", launchId, action !== "resume");
         if (action === "switch") onSwitch();
@@ -58,19 +68,19 @@ export function ConsoleMenu({ status, onDismiss, onLibrary, onSwitch, flush }: {
     setError("");
     setConfirmation({ action, launchId: status.launchId });
   };
-  const confirmLabel = confirmation?.action === "shutdown" ? "Shut Down PC" :
-    confirmation?.action === "switch" ? "Close and Switch" : "Close Game";
+  const prompt = confirmation && confirmations[confirmation.action];
+  const shutdownWarning = confirmation?.action === "shutdown";
 
   return <dialog ref={dialog} className="add-dialog console-menu" aria-labelledby="console-menu-title"
+    aria-describedby={prompt ? "console-menu-warning" : undefined}
     onCancel={event => { event.preventDefault(); back(); }}>
-    <h2 id="console-menu-title">{confirmation ? confirmLabel : "Console menu"}</h2>
-    {confirmation ? <>
-      <p>{confirmation.action === "shutdown"
-        ? "Windows will ask open apps to close and end this stream. Save any work first."
-        : "GameVault will ask the game to close. Save your progress and respond to any in-game prompts."}</p>
+    <h2 id="console-menu-title">{prompt?.label ?? "Console menu"}</h2>
+    {confirmation && prompt ? <>
+      <p id="console-menu-warning" className={shutdownWarning ? "console-shutdown-warning" : undefined}>{prompt.message}</p>
       <div className="console-menu-actions">
         <button ref={primaryFocus} className="secondary-button" disabled={busy} onClick={back}>Cancel</button>
-        <button className="primary-button" disabled={busy} onClick={() => void submit(confirmation.action, confirmation.launchId)}>{confirmLabel}</button>
+        <button className={shutdownWarning ? "secondary-button console-shutdown-button" : "primary-button"} disabled={busy}
+          onClick={() => void submit(confirmation.action, confirmation.launchId)}>{prompt.label}</button>
       </div>
     </> : <>
       {status.gameName && <p>{status.gameName}{status.running ? "" : " is starting…"}</p>}
@@ -81,6 +91,8 @@ export function ConsoleMenu({ status, onDismiss, onLibrary, onSwitch, flush }: {
           <button className="secondary-button" disabled={!status.running || busy} onClick={() => ask("switch")}>Switch Game</button>
         </>}
         <button ref={status.running ? undefined : primaryFocus} className="secondary-button" disabled={busy} onClick={onLibrary}>Return to Library</button>
+        <button className="secondary-button" disabled={busy}
+          onClick={() => status.gameId ? ask("exit") : void submit("exit", status.launchId)}>Exit GameVault</button>
         <button className="secondary-button" disabled={busy} onClick={() => ask("shutdown")}>Shut Down PC</button>
       </div>
       {status.notice && <p role="status">{status.notice}</p>}
