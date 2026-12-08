@@ -1,6 +1,8 @@
 use crate::{
     artwork::{ArtworkKind, ArtworkResult, ArtworkService},
-    epic, low_ram,
+    epic,
+    launching::{LaunchError, LaunchTarget},
+    low_ram,
     models::{Game, Library, Preferences},
     persistence, steam,
 };
@@ -70,50 +72,69 @@ pub fn get_library(
 #[tauri::command(async)]
 pub fn pick_executable(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::Controls::Dialogs::{
-            CommDlgExtendedError, GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
-            OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
-        };
-
-        let owner = window.hwnd().map_err(|error| error.to_string())?;
-        let filter: Vec<u16> = "Windows executables (*.exe)\0*.exe\0\0"
-            .encode_utf16()
-            .collect();
-        let mut path = vec![0_u16; 32768];
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: owner.0,
-            lpstrFilter: filter.as_ptr(),
-            lpstrFile: path.as_mut_ptr(),
-            nMaxFile: path.len() as u32,
-            Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
-            ..Default::default()
-        };
-        // The dialog only borrows these buffers for the duration of this call.
-        if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
-            let error = unsafe { CommDlgExtendedError() };
-            return if error == 0 {
-                Ok(None)
-            } else {
-                Err(format!(
-                    "The Windows file picker could not open ({error:#x}). Enter the executable path manually."
-                ))
-            };
-        }
-        let end = path
-            .iter()
-            .position(|&character| character == 0)
-            .unwrap_or(path.len());
-        String::from_utf16(&path[..end])
-            .map(Some)
-            .map_err(|error| error.to_string())
-    }
+    return pick_local_file(&window, false);
     #[cfg(not(windows))]
     {
         let _ = window;
         Err("The executable picker requires Windows.".into())
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn pick_local_file(
+    window: &tauri::WebviewWindow,
+    shortcut: bool,
+) -> Result<Option<String>, String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
+        OFN_NODEREFERENCELINKS, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    let owner = window.hwnd().map_err(|error| error.to_string())?;
+    let (filter, title, flags) = if shortcut {
+        (
+            "Windows shortcuts (*.lnk)\0*.lnk\0\0",
+            "Choose a trusted shortcut for administrator launch\0",
+            OFN_NODEREFERENCELINKS,
+        )
+    } else {
+        (
+            "Windows executables (*.exe)\0*.exe\0\0",
+            "Choose an executable\0",
+            0,
+        )
+    };
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let title: Vec<u16> = title.encode_utf16().collect();
+    let mut path = vec![0_u16; 32768];
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner.0,
+        lpstrFilter: filter.as_ptr(),
+        lpstrTitle: title.as_ptr(),
+        lpstrFile: path.as_mut_ptr(),
+        nMaxFile: path.len() as u32,
+        Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | flags,
+        ..Default::default()
+    };
+    // The dialog only borrows these buffers for the duration of this call.
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        let error = unsafe { CommDlgExtendedError() };
+        return if error == 0 {
+            Ok(None)
+        } else {
+            Err(format!(
+                "The Windows file picker could not open ({error:#x})."
+            ))
+        };
+    }
+    let end = path
+        .iter()
+        .position(|&character| character == 0)
+        .unwrap_or(path.len());
+    String::from_utf16(&path[..end])
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -165,7 +186,8 @@ pub async fn launch_game(
     app: tauri::AppHandle,
     state: State<'_, LibraryLock>,
     id: String,
-) -> Result<low_ram::LaunchOutcome, String> {
+    use_shortcut: Option<bool>,
+) -> Result<low_ram::LaunchResponse, String> {
     // Resolve IDs against current backend data; never accept a launch path from React.
     let game = if id.starts_with("steam:") {
         steam::scan().games.into_iter().find(|g| g.id() == id)
@@ -185,16 +207,40 @@ pub async fn launch_game(
     let data = app_file(&app, "")?;
     let handle = app.clone();
     let mut operation = state.claim_operation()?;
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let use_shortcut = use_shortcut.unwrap_or(false);
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<_, LaunchError> {
         let console = handle.state::<crate::console::Console>();
         if console.enabled() {
-            console.launch(&handle, &game, &preferences)
-        } else {
-            low_ram::launch(&handle, &data, &game, &preferences)
+            if use_shortcut {
+                return Err("Shortcut launch is available in GameVault Desktop.".into());
+            }
+            return Ok(console.launch(&handle, &game, &preferences)?);
         }
+        let target = if use_shortcut {
+            #[cfg(windows)]
+            {
+                let window = handle
+                    .get_webview_window("main")
+                    .ok_or("GameVault window unavailable.")?;
+                LaunchTarget::pick_shortcut(&window, &game)?
+            }
+            #[cfg(not(windows))]
+            return Err("Shortcut launch requires Windows.".into());
+        } else {
+            LaunchTarget::resolve(&game)?
+        };
+        low_ram::launch(&handle, &data, &game, &preferences, target)
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?;
+    let result = match result {
+        Ok(result) => result,
+        Err(LaunchError::ElevationRequired) => {
+            return Ok(low_ram::LaunchResponse::ShortcutRequired);
+        }
+        Err(LaunchError::Cancelled) => return Ok(low_ram::LaunchResponse::Cancelled),
+        Err(LaunchError::Failed(message)) => return Err(message),
+    };
     if result.will_close {
         operation.0 = None;
         std::thread::spawn(move || {
@@ -202,7 +248,7 @@ pub async fn launch_game(
             app.exit(0);
         });
     }
-    Ok(result)
+    Ok(low_ram::LaunchResponse::Launched { outcome: result })
 }
 
 fn app_file(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {

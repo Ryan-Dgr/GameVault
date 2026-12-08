@@ -1207,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "image",
  "keyvalues-parser",
@@ -1224,6 +1224,7 @@ dependencies = [
  "tempfile",
  "ts-rs",
  "uuid",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "winreg 0.55.0",
 ]

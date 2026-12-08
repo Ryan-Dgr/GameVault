@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { ArrowLeft, ChartColumn, Check, ExternalLink, Star, Trash2 } from "lucide-react";
 import { Artwork } from "./Artwork";
 import { ArtworkControls } from "./ArtworkControls";
-import { LaunchFeedback, PlayButton } from "./LaunchFeedback";
+import { LaunchFeedback, PlayButton, type LaunchNotice } from "./LaunchFeedback";
 import { date, desktopService, duration } from "../services/desktop";
 import { errorMessage, platformName, type Game } from "../services/library";
 import type { GameInfo, GameStats } from "../services/models";
@@ -16,14 +16,14 @@ type Props = {
   onFavorite: () => void;
   onClose: () => void;
   from: string;
-  onLaunch: () => void;
+  onLaunch: (useShortcut?: boolean) => void;
   onRemove: () => void;
   onStats: () => void;
   info?: GameInfo;
   activity?: GameStats;
   activityState: string;
   launcherAvailable?: boolean;
-  notice?: { text: string; error: boolean };
+  notice?: LaunchNotice;
   children?: ReactNode;
   consoleMode?: boolean;
 };
@@ -49,11 +49,11 @@ export function GameDetail({ game, busy, launching, favorite, preferencesReady, 
         <p className="hero-caption"><Check size={16} /> {platform === "manual" ? "Local entry" : "Installed"} · {platformName[platform]}</p>
         <h1 tabIndex={-1}>{game.name}</h1>
         <div className="action-row">
-          <PlayButton disabled={busy} launching={launching} onClick={onLaunch} />
+          <PlayButton disabled={busy} launching={launching} onClick={() => onLaunch()} />
           <button className="secondary-button icon-button" disabled={!preferencesReady} onClick={onFavorite} aria-label={favorite ? "Remove favorite" : "Add favorite"} aria-pressed={favorite}><Star size={17} fill={favorite ? "currentColor" : "none"} /></button>
           {!consoleMode && platform !== "manual" && <button className="secondary-button" disabled={opening || !launcherAvailable} title={!launcherAvailable ? "Launcher not detected" : undefined} onClick={() => void openLauncher()}><ExternalLink size={16} /> Open {platform === "steam" ? "Steam" : "Epic"}</button>}
         </div>
-        <LaunchFeedback notice={notice} />
+        <LaunchFeedback notice={notice} onShortcut={() => onLaunch(true)} />
         {launcherError && <LaunchFeedback notice={{ text: launcherError, error: true }} />}
       </div>
     </header>

@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
-import type { Game, Library, Preferences } from "./models";
+import type { Game, LaunchResponse, Library, Preferences } from "./models";
 export type { Game, Library, Preferences } from "./models";
 export type Platform = Game["platform"];
 export const defaultPreferences: Preferences = { favorites: [], platform: "all", sort: "nameAsc", launchMode: "keepOpen", telemetryEnabled: false, sampleIntervalSecs: 2, controllerEnabled: false, showTools: false, processMatches: {} };
@@ -14,7 +14,7 @@ export const libraryService = {
   pickExecutable: () => call<string | null>("pick_executable"),
   add: (name: string, executablePath: string) => call<void>("add_manual_game", { name, executablePath }),
   remove: (id: string) => call<void>("remove_manual_game", { id }),
-  launch: (id: string) => call<{ willClose: boolean; tracking: boolean; leftFullscreen: boolean; message: string }>("launch_game", { id }),
+  launch: (id: string, useShortcut = false) => call<LaunchResponse>("launch_game", { id, useShortcut }),
   preferences: () => call<Preferences>("get_preferences"),
   savePreferences: (preferences: Preferences, previous: Preferences) => call<void>("save_preferences", { preferences, previous }),
 };

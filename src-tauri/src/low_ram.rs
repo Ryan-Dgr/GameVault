@@ -1,5 +1,5 @@
 use crate::{
-    launching,
+    launching::{LaunchError, LaunchTarget},
     models::{Game, LaunchMode, Preferences},
     persistence,
     session::{ProcessMatch, SessionJob},
@@ -18,12 +18,22 @@ use tauri::Manager;
 pub struct WindowHandoff(AtomicU64);
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchOutcome {
     pub will_close: bool,
     pub tracking: bool,
     pub left_fullscreen: bool,
     pub message: String,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum LaunchResponse {
+    Launched { outcome: LaunchOutcome },
+    ShortcutRequired,
+    Cancelled,
 }
 
 pub fn matcher(game: &Game, preferences: &Preferences) -> Result<ProcessMatch, String> {
@@ -64,14 +74,15 @@ pub fn helper_path() -> Result<PathBuf, String> {
     }
     Ok(path)
 }
-pub fn launch(
+pub(crate) fn launch(
     app: &tauri::AppHandle,
     data: &Path,
     game: &Game,
     preferences: &Preferences,
-) -> Result<LaunchOutcome, String> {
+    target: LaunchTarget,
+) -> Result<LaunchOutcome, LaunchError> {
     if preferences.launch_mode == LaunchMode::Strict {
-        launching::launch(app, game)?;
+        target.launch(app)?;
         return Ok(LaunchOutcome {
             will_close: true,
             tracking: false,
@@ -94,6 +105,10 @@ pub fn launch(
     let path = directory.join(format!("{}.json", job.id));
     persistence::atomic_write(&path, &serde_json::to_vec(&job).map_err(|e| e.to_string())?)?;
     command.arg("--job").arg(&path);
+    let waits_for_consent = target.waits_for_consent();
+    if waits_for_consent {
+        command.arg(std::process::id().to_string());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -110,8 +125,8 @@ pub fn launch(
         .0
         .fetch_add(1, Ordering::SeqCst)
         + 1;
-    let mut requested_at = 0;
-    let handoff = hand_off(app, game, &path, &mut child, || {
+    let prepare_before_launch = target.uses_platform_launcher();
+    let mut prepare_window = || {
         if keep_open
             && let Some(main) = app.get_webview_window("main")
             && main.is_fullscreen().unwrap_or(false)
@@ -119,13 +134,29 @@ pub fn launch(
         {
             window = Some(main);
         }
-        requested_at = crate::session::now() as u64;
+    };
+    let handoff = hand_off(app, target, &path, &mut child, || {
+        if prepare_before_launch {
+            prepare_window();
+        }
     });
-    let left_fullscreen = window.is_some();
-    if handoff.is_err() {
-        let _ = std::fs::write(path.with_extension("abort"), b"abort");
-        window = None;
+    let requested_at = match handoff {
+        Ok(requested_at) => requested_at,
+        Err(error) => {
+            if std::fs::write(path.with_extension("abort"), b"abort").is_err() && waits_for_consent
+            {
+                let _ = child.kill();
+            }
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            return Err(error);
+        }
+    };
+    if !prepare_before_launch {
+        prepare_window();
     }
+    let left_fullscreen = window.is_some();
     let statistics = data.join("statistics.sqlite3");
     std::thread::spawn(move || {
         #[cfg(windows)]
@@ -145,7 +176,6 @@ pub fn launch(
             restore_window(&main);
         }
     });
-    handoff?;
     Ok(LaunchOutcome {
         will_close: preferences.launch_mode == LaunchMode::Tracking,
         tracking: true,
@@ -249,15 +279,15 @@ fn give_game_foreground(
 
 fn hand_off(
     app: &tauri::AppHandle,
-    game: &Game,
+    target: LaunchTarget,
     path: &Path,
     child: &mut Child,
     prepare_window: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<u64, LaunchError> {
     let wait = Instant::now();
     while !path.with_extension("ready").exists() {
         if let Ok(error) = std::fs::read_to_string(path.with_extension("error")) {
-            return Err(error);
+            return Err(error.into());
         }
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
             return Err("Tracking helper exited before launch. GameVault remains open.".into());
@@ -269,10 +299,19 @@ fn hand_off(
         std::thread::sleep(Duration::from_millis(50));
     }
     prepare_window();
-    launching::launch(app, game)?;
+    let requested_at = crate::session::now() as u64;
+    target.launch(app)?;
+    if child
+        .try_wait()
+        .map_err(|error| error.to_string())?
+        .is_some()
+    {
+        return Err("The app was launched, but the tracker exited. GameVault remains open.".into());
+    }
     std::fs::write(path.with_extension("armed"), b"armed").map_err(|e| {
         format!("Game launch was handed off, but tracking could not be armed. GameVault remains open: {e}")
-    })
+    })?;
+    Ok(requested_at)
 }
 
 fn session_completed(statistics: &Path, id: &str) -> bool {

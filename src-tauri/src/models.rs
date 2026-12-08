@@ -144,6 +144,8 @@ mod bindings_tests {
             SortOrder::decl(),
             Preferences::decl(),
             LaunchMode::decl(),
+            crate::low_ram::LaunchOutcome::decl(),
+            crate::low_ram::LaunchResponse::decl(),
             GameInfo::decl(),
             crate::storage::StorageMeasurement::decl(),
             crate::session::SessionRecord::decl(),
