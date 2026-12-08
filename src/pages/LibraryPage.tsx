@@ -1,7 +1,7 @@
 import type { Ref } from "react";
 import { Clock3, Gamepad2, LoaderCircle, Plus, RefreshCw, Search, SearchX, Star, X } from "lucide-react";
 import { Artwork } from "../components/Artwork";
-import { LaunchFeedback, PlayButton } from "../components/LaunchFeedback";
+import { LaunchFeedback, PlayButton, type LaunchNotice } from "../components/LaunchFeedback";
 import { bytes, shortDate } from "../services/desktop";
 import { platformName, type Game, type Library, type Preferences } from "../services/library";
 import type { StorageMeasurement } from "../services/models";
@@ -24,11 +24,11 @@ type Props = {
   onFavorite: (id: string) => void;
   sizes: Record<string, StorageMeasurement>;
   onRefresh: () => void;
-  onPlay: (game: Game) => void;
+  onPlay: (game: Game, useShortcut?: boolean) => void;
   launching?: string;
   consoleMode?: boolean;
   launchBlocked?: boolean;
-  notice?: { id: string; text: string; error: boolean };
+  notice?: LaunchNotice & { id: string };
 };
 
 export function LibraryPage({ library, games, recent, loading, query, setQuery, searchRef, preferences, preferencesReady, updatePreferences, favoritesOnly, onSelect, onAdd, onFavorite, sizes, onRefresh, onPlay, launching, consoleMode, launchBlocked, notice }: Props) {
@@ -58,7 +58,7 @@ export function LibraryPage({ library, games, recent, loading, query, setQuery, 
           <PlayButton disabled={!!launching || launchBlocked || !preferencesReady} launching={launching === hero.game.id} onClick={() => onPlay(hero.game)} />
           <button className="secondary-button" data-game-focus="hero" onClick={() => onSelect(hero.game, "hero")}>Game details</button>
         </div>
-        <LaunchFeedback notice={notice?.id === hero.game.id ? notice : undefined} />
+        <LaunchFeedback notice={notice?.id === hero.game.id ? notice : undefined} onShortcut={() => onPlay(hero.game, true)} />
       </div>
     </section>}
     {!filtered && others.length > 0 && <section className="library-section">

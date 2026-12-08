@@ -146,7 +146,7 @@ impl Summary {
     }
 }
 
-pub fn run(job_path: &Path) -> Result<(), String> {
+pub fn run(job_path: &Path, consent_pending: impl Fn() -> bool) -> Result<(), String> {
     let bytes = fs::read(job_path).map_err(|e| e.to_string())?;
     if bytes.len() > 65536 {
         return Err("Tracking job is too large".into());
@@ -179,7 +179,7 @@ pub fn run(job_path: &Path) -> Result<(), String> {
         helper_pid,
         helper_started,
     )?;
-    let result = track_reserved(job_path, &job, &mut db, &mut system);
+    let result = track_reserved(job_path, &job, &mut db, &mut system, consent_pending);
     if let Err(error) = result {
         return match database::interrupt_with_error(&db, &job.id, &error) {
             Ok(()) => Err(error),
@@ -197,6 +197,7 @@ fn track_reserved(
     job: &SessionJob,
     db: &mut rusqlite::Connection,
     system: &mut System,
+    consent_pending: impl Fn() -> bool,
 ) -> Result<(), String> {
     let excluded: HashSet<_> = system
         .processes()
@@ -207,13 +208,14 @@ fn track_reserved(
     let handshake = Instant::now();
     while !job_path.with_extension("armed").exists() {
         if job_path.with_extension("abort").exists()
-            || handshake.elapsed() > Duration::from_secs(15)
+            || (handshake.elapsed() > Duration::from_secs(15) && !consent_pending())
         {
             database::finish(db, &job.id, "handoffFailed", None, None, None)?;
             return Ok(());
         }
         thread::sleep(Duration::from_millis(100));
     }
+    drop(consent_pending);
     let detection = Instant::now();
     let launcher = launcher_name(&job.platform);
     let interval = Duration::from_secs(u64::from(job.interval_secs.clamp(1, 10)));

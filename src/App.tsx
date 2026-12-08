@@ -6,6 +6,7 @@ import { AddGameDialog } from "./components/AddGameDialog";
 import { ConsoleMenu } from "./components/ConsoleMenu";
 import { GameDetail } from "./components/GameDetail";
 import { GameOptions } from "./components/GameOptions";
+import type { LaunchNotice } from "./components/LaunchFeedback";
 import { UpdateOffer } from "./components/UpdateOffer";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useLibrary } from "./hooks/useLibrary";
@@ -34,7 +35,6 @@ const navigation = [
   ["settings", "Settings", Settings2],
 ] as const;
 type Page = typeof navigation[number][0];
-type LaunchNotice = { id: string; text: string; error: boolean };
 const consoleNavigation = navigation.slice(0, 2);
 
 export default function App() {
@@ -58,7 +58,7 @@ export default function App() {
   const [adding, setAdding] = useState(false);
   const [launching, setLaunching] = useState<string>();
   const [removing, setRemoving] = useState(false);
-  const [launchNotice, setLaunchNotice] = useState<LaunchNotice>();
+  const [launchNotice, setLaunchNotice] = useState<LaunchNotice & { id: string }>();
   const [windowError, setWindowError] = useState("");
   const main = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -216,7 +216,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", key);
   }, [back, consoleMode, fullscreen, toggleFullscreen, goTo, libraryPage, page, selectedId]);
 
-  const launch = async (game: Game) => {
+  const launch = async (game: Game, useShortcut = false) => {
     if (consoleStatus?.gameId || launchInFlight.current || fullscreenInFlight.current || removing || !ready) return;
     launchInFlight.current = true;
     setLaunching(game.id);
@@ -224,13 +224,25 @@ export default function App() {
     let closing = false;
     try {
       await flush();
-      const outcome = await libraryService.launch(game.id);
+      const response = await libraryService.launch(game.id, useShortcut);
+      if (response.status === "shortcutRequired") {
+        setLaunchNotice({
+          id: game.id, error: true, offerShortcut: true,
+          text: "Windows requires administrator approval. Choose a trusted shortcut for this app to continue to the Windows consent prompt.",
+        });
+        return;
+      }
+      if (response.status === "cancelled") {
+        setLaunchNotice({ id: game.id, text: "Launch canceled.", error: false, offerShortcut: true });
+        return;
+      }
+      const { outcome } = response;
       closing = outcome.willClose;
       if (outcome.leftFullscreen) setFullscreen(false);
       if (!consoleMode) setLaunchNotice({ id: game.id, text: outcome.message, error: false });
       if (outcome.tracking && !closing) void refreshStatistics(true);
     } catch (error) {
-      setLaunchNotice({ id: game.id, text: errorMessage(error), error: true });
+      setLaunchNotice({ id: game.id, text: errorMessage(error), error: true, offerShortcut: useShortcut });
       if (!consoleMode && fullscreen && isTauri()) {
         await getCurrentWindow().isFullscreen().then(setFullscreen).catch(() => {});
       }
@@ -299,7 +311,7 @@ export default function App() {
           busy={removing || !!launching || !!consoleStatus?.gameId || !ready} launching={launching === selected.id} consoleMode={consoleMode}
           favorite={preferences.favorites.includes(selected.id)} preferencesReady={ready}
           onFavorite={() => favorite(selected.id)} onClose={closeDetail} from={page === "favorites" ? "Favorites" : "Library"}
-          onLaunch={() => void launch(selected)} onRemove={() => void remove()} onStats={() => goTo("stats")}
+          onLaunch={useShortcut => void launch(selected, useShortcut)} onRemove={() => void remove()} onStats={() => goTo("stats")}
           info={library?.details[selected.id]} activity={statistics.report?.games.find(game => game.gameId === selected.id)}
           activityState={statistics.loading ? "Loading…" : statistics.error ? "Unavailable" : "No recorded sessions"}
           launcherAvailable={selected.platform === "steam" ? library?.steamFound : library?.epicFound}
@@ -309,7 +321,7 @@ export default function App() {
           loading={loading} query={query} setQuery={setQuery} searchRef={search} preferences={preferences}
           preferencesReady={ready} updatePreferences={update} favoritesOnly={page === "favorites"}
           onSelect={openDetail} onAdd={openAdd} onFavorite={favorite} sizes={storage.sizes} onRefresh={() => { void refresh(); void statistics.refresh(); }}
-          onPlay={game => void launch(game)} launching={launching} notice={launchNotice} consoleMode={consoleMode} launchBlocked={!!consoleStatus?.gameId} />
+          onPlay={(game, useShortcut) => void launch(game, useShortcut)} launching={launching} notice={launchNotice} consoleMode={consoleMode} launchBlocked={!!consoleStatus?.gameId} />
         : page === "settings" ? <SettingsPage library={library} loading={loading} onRefresh={() => void refresh()} preferences={preferences} ready={ready} update={update} controllerStatus={controllerStatus} fullscreen={fullscreen} onControllerView={() => void toggleFullscreen()} cloud={cloud} />
         : page === "stats" ? <StatsPage {...statistics} />
         : <UpdatesPage library={library} refresh={refresh} updater={appUpdater} />}

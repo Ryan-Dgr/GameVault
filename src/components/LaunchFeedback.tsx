@@ -9,9 +9,13 @@ export function PlayButton({ disabled, launching, onClick }: {
   </button>;
 }
 
-export function LaunchFeedback({ notice }: { notice?: { text: string; error: boolean } }) {
+export type LaunchNotice = { text: string; error: boolean; offerShortcut?: boolean };
+
+export function LaunchFeedback({ notice, onShortcut }: { notice?: LaunchNotice; onShortcut?: () => void }) {
   if (!notice) return null;
-  return <p className={`message ${notice.error ? "error-message" : "success-message"}`} role={notice.error ? "alert" : "status"}>
-    {notice.error ? <AlertCircle size={17} /> : <CheckCircle2 size={17} />}<span>{notice.text}</span>
-  </p>;
+  return <div className={`message launch-feedback ${notice.error ? "error-message" : notice.offerShortcut ? "" : "success-message"}`}>
+    {notice.error ? <AlertCircle size={17} aria-hidden="true" /> : !notice.offerShortcut && <CheckCircle2 size={17} aria-hidden="true" />}
+    <span role={notice.error ? "alert" : "status"}>{notice.text}</span>
+    {notice.offerShortcut && onShortcut && <button className="secondary-button" onClick={onShortcut}>Choose shortcut to run as administrator…</button>}
+  </div>;
 }

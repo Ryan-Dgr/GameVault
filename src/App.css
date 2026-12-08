@@ -167,6 +167,7 @@ select { background: var(--surface); max-width: 100%; }
 .remove-confirm { border-top: 1px solid var(--border); padding-top: .7rem; display: grid; gap: .45rem; }
 .message, .warnings { border-radius: .58rem; border: 1px solid var(--border); background: var(--surface); margin: 0 0 .85rem; padding: .65rem .8rem; font-size: .875rem; }
 .message { display: flex; align-items: center; gap: .55rem; overflow-wrap: anywhere; }
+.launch-feedback { flex-wrap: wrap; }
 .error-message { border-color: #69404e; color: var(--danger); background: #301f29; }
 .success-message { border-color: #375649; color: var(--success); background: #192b26; }
 .error-text, .artwork-error { color: var(--danger); }
